@@ -10,7 +10,7 @@
 #include "ui/menu/menu-api.h"
 
 #include "box-api.h"
-#include "eagletrt-api.h"
+#include "eagletrt.h"
 #include "label-api.h"
 
 #include <stddef.h>

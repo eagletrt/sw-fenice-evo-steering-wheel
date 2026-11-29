@@ -480,6 +480,12 @@ EAGLETRT_STATIC void simulator_inject_debug(uint32_t step) {
     memset(&message, 0, sizeof(message));
     message.tsacmainboardfeedback.plausiblestate = 1U;
     message.tsacmainboardfeedback.tsalgreen = 5.0F;
+    message.tsacmainboardfeedback.airnopencom = 0U;
+    message.tsacmainboardfeedback.airpopencom = 0U;
+    message.tsacmainboardfeedback.airnopenmec = 20.0F;
+    message.tsacmainboardfeedback.airpopenmec = 20.0F;
+    message.tsacmainboardfeedback.bmsfaultcockpitled = 1U;
+    message.tsacmainboardfeedback.imdfaultcockpitled = 1U;
     SIMULATOR_SEND(tsacmainboardfeedback, TSACMAINBOARDFEEDBACK);
     memset(&message, 0, sizeof(message));
     message.tsacstatus.mainboardstatus = CAN_PRIMARY_TSACSTATUS_MAINBOARDSTATUS_TS_ON;

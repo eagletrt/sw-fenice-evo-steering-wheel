@@ -60,7 +60,7 @@ EAGLETRT_STATIC void prv_debug_hv_air(struct DebugHandler *handler, uint8_t slot
         debug_api_no_value(handler, slot);
         return;
     }
-    const bool el = commanded_closed != 0U;
+    const bool el = !commanded_closed;
     const bool mec = mec_v < UI_DATA_AIR_CLOSED_V;
     const uint32_t argb = (el != mec) ? DEBUG_COLOR_ERROR : (el ? DEBUG_COLOR_OK : DEBUG_COLOR_VALUE);
     debug_api_text(handler, slot, argb, "%s/%s", el ? "ON" : "OFF", mec ? "ON" : "OFF");
@@ -111,8 +111,8 @@ EAGLETRT_STATIC void prv_debug_hv_sync(struct DebugHandler *handler, const struc
     // TODO(tune): green lamp on at or above UI_DATA_TSAL_GREEN_V.
     const bool green = ui->hv.tsal_green_v >= UI_DATA_TSAL_GREEN_V;
     debug_api_text(handler, DEBUG_HV_TSAL, green ? DEBUG_COLOR_OK : DEBUG_COLOR_ERROR, "%s", green ? "GREEN" : "RED");
-    const bool faults = ui->hv.imd_fault != 0U || ui->hv.ams_fault != 0U;
-    debug_api_text(handler, DEBUG_HV_IMD_AMS, faults ? DEBUG_COLOR_ERROR : DEBUG_COLOR_OK, "%s/%s", (ui->hv.imd_fault != 0U) ? "FAULT" : "OK", (ui->hv.ams_fault != 0U) ? "FAULT" : "OK");
+    const bool faults = !ui->hv.imd_fault || !ui->hv.ams_fault;
+    debug_api_text(handler, DEBUG_HV_IMD_AMS, faults ? DEBUG_COLOR_ERROR : DEBUG_COLOR_OK, "%s/%s", (!ui->hv.imd_fault) ? "FAULT" : "OK", (!ui->hv.ams_fault) ? "FAULT" : "OK");
 }
 
 const struct DebugPage debug_hv_page = { "HV", debug_hv_elements, sizeof(debug_hv_elements) / sizeof(debug_hv_elements[0]), prv_debug_hv_sync };

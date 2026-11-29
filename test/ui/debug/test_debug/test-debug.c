@@ -53,7 +53,7 @@ static void prv_fill(void) {
     ui.ecu_status = CAN_PRIMARY_ECUFSM_VEHICLESTATUS_IDLE;
     ui.soc = 69U;
     ui.lv_soc = 87U;
-    ui.hv = (struct UIDataHv){ .cell_t_max = 38.0F, .cell_t_min = 31.0F, .cell_v_max = 4.12F, .cell_v_min = 4.05F, .pack_v = 512.0F, .ts_v = 509.0F, .current_a = 12.4F, .power_kw = 6.3F, .airp_closed = 1U, .airn_closed = 1U, .plausible = 1U, .tsal_green_v = 5.0F };
+    ui.hv = (struct UIDataHv){ .cell_t_max = 38.0F, .cell_t_min = 31.0F, .cell_v_max = 4.12F, .cell_v_min = 4.05F, .pack_v = 512.0F, .ts_v = 509.0F, .current_a = 12.4F, .power_kw = 6.3F, .airp_closed = 0U, .airn_closed = 0U, .plausible = 1U, .tsal_green_v = 5.0F, .imd_fault = 1U, .ams_fault = 1U };
     for (uint8_t i = 0U; i < SHUTDOWN_NODE_COUNT; i++) {
         ui.shutdown_v[i] = 24.0F;
     }
@@ -175,7 +175,7 @@ void test_debug_hv_rules(void) {
     TEST_ASSERT_EQUAL_HEX32(DEBUG_COLOR_OK, prv_color(10U));
     ui.hv.airp_mec_v = UI_DATA_AIR_CLOSED_V; // mechanically open while commanded closed: stuck
     ui.boards[UI_DATA_BOARD_TSAC].status = CAN_PRIMARY_TSACSTATUS_MAINBOARDSTATUS_PRECHARGE;
-    ui.hv.imd_fault = 1U;
+    ui.hv.imd_fault = 0U;
     ui.hv.tsal_green_v = 0.0F;
     debug_api_sync(&debug, &ui);
     TEST_ASSERT_EQUAL_STRING("ON/OFF", prv_value(10U));
