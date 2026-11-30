@@ -27,12 +27,29 @@
 #include "can/bus/can-communications-api.h"
 #include "can/router/can-communications-router-api.h"
 
+#if FDCAN_PRIMARY_PERIPHERAL == 1
+#define FDCAN_PRIMARY_HANDLE (&hfdcan1)
+#define FDCAN_SECONDARY_HANDLE (&hfdcan2)
+#elif FDCAN_PRIMARY_PERIPHERAL == 2
+#define FDCAN_PRIMARY_HANDLE (&hfdcan2)
+#define FDCAN_SECONDARY_HANDLE (&hfdcan1)
+#else
+#error "FDCAN_PRIMARY_PERIPHERAL must be 1 or 2"
+#endif
+
 /*!
- * \brief Bus-off events since boot, per peripheral (FDCAN1, FDCAN2).
+ * \brief Network a peripheral is wired to (FDCAN_PRIMARY_PERIPHERAL).
+ */
+static enum CanCommunicationNetwork prv_fdcan_network(const FDCAN_HandleTypeDef *hfdcan) {
+    return (hfdcan == FDCAN_PRIMARY_HANDLE) ? CAN_COMMUNICATION_NETWORK_PRIMARY : CAN_COMMUNICATION_NETWORK_SECONDARY;
+}
+
+/*!
+ * \brief Bus-off events since boot, per network (primary, secondary).
  *
  * \details Written by the error-status interrupt, read by fdcan_get_bus_off_count.
  */
-static volatile uint32_t prv_fdcan_bus_off_count[2];
+static volatile uint32_t prv_fdcan_bus_off_count[CAN_COMMUNICATION_NETWORK_COUNT];
 
 /*!
  * \brief Set when a network's filter list didn't fit its StdFiltersNbr (.ioc).
@@ -46,7 +63,7 @@ static bool prv_fdcan_filter_overflow;
 #define FDCAN_TX_STUCK_REFUSALS (50U)
 
 /*!
- * \brief Transmit-side counters per peripheral (FDCAN1, FDCAN2), see fdcan_get_tx_diagnostics.
+ * \brief Transmit-side counters per network (primary, secondary), see fdcan_get_tx_diagnostics.
  */
 struct FdcanTxCounters {
     uint32_t refused;          /*!< Frames the Tx FIFO refused (full) since boot */
@@ -55,29 +72,30 @@ struct FdcanTxCounters {
     uint32_t refused_in_a_row; /*!< Refusals since the last accepted frame */
 };
 
-static struct FdcanTxCounters prv_fdcan_tx[2];
+static struct FdcanTxCounters prv_fdcan_tx[CAN_COMMUNICATION_NETWORK_COUNT];
 
 /*!
  * \brief Configure the acceptance filters and the notifications of one FDCAN.
  *
- * \details Only the identifiers the router asks for get through (one
- *     filter element per entry of can_communications_router_api_get_filters),
- *     everything else is rejected in hardware. Primary frames land in RX
- *     FIFO 0, secondary frames in RX FIFO 1 (matching the FIFO sizes
- *     configured by CubeMX). If the router has more entries than the .ioc
+ * \details Only the identifiers the router asks for (for the network the
+ *     peripheral is wired to) get through (one filter element per entry of
+ *     can_communications_router_api_get_filters), everything else is
+ *     rejected in hardware. Frames land in the RX FIFO the .ioc gives the
+ *     peripheral elements (FDCAN1: FIFO 0, FDCAN2: FIFO 1), whichever
+ *     network it carries. If the router has more entries than the .ioc
  *     gives StdFiltersNbr, the first ones are programmed (flashing traffic
  *     comes first, so the wheel can still be reflashed) and the POST fails.
  *     The bus-off notification lets HAL_FDCAN_ErrorStatusCallback restart
  *     the peripheral.
  *
  * \param hfdcan Peripheral to configure.
- * \param network Network it is wired to.
- * \param fifo FDCAN_FILTER_TO_RXFIFO0 or FDCAN_FILTER_TO_RXFIFO1.
- * \param notification FDCAN_IT_RX_FIFO0_NEW_MESSAGE or FDCAN_IT_RX_FIFO1_NEW_MESSAGE.
  */
-static void prv_fdcan_config_rx(FDCAN_HandleTypeDef *hfdcan, enum CanCommunicationNetwork network, uint32_t fifo, uint32_t notification) {
+static void prv_fdcan_config_rx(FDCAN_HandleTypeDef *hfdcan) {
+    const bool fifo0 = hfdcan->Init.RxFifo0ElmtsNbr > 0U;
+    const uint32_t fifo = fifo0 ? FDCAN_FILTER_TO_RXFIFO0 : FDCAN_FILTER_TO_RXFIFO1;
+    const uint32_t notification = fifo0 ? FDCAN_IT_RX_FIFO0_NEW_MESSAGE : FDCAN_IT_RX_FIFO1_NEW_MESSAGE;
     size_t count = 0U;
-    const struct CanCommunicationsRouterFilter *filters = can_communications_router_api_get_filters(network, &count);
+    const struct CanCommunicationsRouterFilter *filters = can_communications_router_api_get_filters(prv_fdcan_network(hfdcan), &count);
     if (count > hfdcan->Init.StdFiltersNbr) {
         prv_fdcan_filter_overflow = true;
         count = hfdcan->Init.StdFiltersNbr;
@@ -137,7 +155,7 @@ static enum CanCommunicationReturnCode prv_fdcan_send(FDCAN_HandleTypeDef *hfdca
         .MessageMarker = 0,
     };
 
-    struct FdcanTxCounters *tx = &prv_fdcan_tx[(hfdcan == &hfdcan1) ? 0U : 1U];
+    struct FdcanTxCounters *tx = &prv_fdcan_tx[prv_fdcan_network(hfdcan)];
 
     // Restricted operation mode (entered by the hardware on a message RAM
     // access failure) still receives and acknowledges, but never transmits.
@@ -148,10 +166,9 @@ static enum CanCommunicationReturnCode prv_fdcan_send(FDCAN_HandleTypeDef *hfdca
 
     if (HAL_FDCAN_AddMessageToTxFifoQ(hfdcan, &header, frame->data) != HAL_OK) {
         tx->refused++;
-        // In DAR mode every request completes after one attempt, so a FIFO that
-        // stays full holds a request that never will (ES0491 2.22.3, DAR mode
-        // and lost arbitration): cancel them all, the next periodic frames
-        // replace them.
+        // A FIFO that stays full holds requests that never complete (nobody
+        // acknowledges with automatic retransmission on, or ES0491 2.22.3 in
+        // DAR mode): cancel them all, the next periodic frames replace them.
         if (++tx->refused_in_a_row >= FDCAN_TX_STUCK_REFUSALS) {
             EAGLETRT_API_UNUSED(HAL_FDCAN_AbortTxRequest(hfdcan, hfdcan->Instance->TXBRP));
             tx->unjams++;
@@ -181,7 +198,7 @@ void MX_FDCAN1_Init(void) {
     hfdcan1.Instance = FDCAN1;
     hfdcan1.Init.FrameFormat = FDCAN_FRAME_CLASSIC;
     hfdcan1.Init.Mode = FDCAN_MODE_NORMAL;
-    hfdcan1.Init.AutoRetransmission = DISABLE;
+    hfdcan1.Init.AutoRetransmission = ENABLE;
     hfdcan1.Init.TransmitPause = DISABLE;
     hfdcan1.Init.ProtocolException = DISABLE;
     hfdcan1.Init.NominalPrescaler = 1;
@@ -211,7 +228,7 @@ void MX_FDCAN1_Init(void) {
     }
     /* USER CODE BEGIN FDCAN1_Init 2 */
 
-    prv_fdcan_config_rx(&hfdcan1, CAN_COMMUNICATION_NETWORK_PRIMARY, FDCAN_FILTER_TO_RXFIFO0, FDCAN_IT_RX_FIFO0_NEW_MESSAGE);
+    prv_fdcan_config_rx(&hfdcan1);
 
     /* USER CODE END FDCAN1_Init 2 */
 }
@@ -228,7 +245,7 @@ void MX_FDCAN2_Init(void) {
     hfdcan2.Instance = FDCAN2;
     hfdcan2.Init.FrameFormat = FDCAN_FRAME_CLASSIC;
     hfdcan2.Init.Mode = FDCAN_MODE_NORMAL;
-    hfdcan2.Init.AutoRetransmission = DISABLE;
+    hfdcan2.Init.AutoRetransmission = ENABLE;
     hfdcan2.Init.TransmitPause = DISABLE;
     hfdcan2.Init.ProtocolException = DISABLE;
     hfdcan2.Init.NominalPrescaler = 1;
@@ -258,7 +275,7 @@ void MX_FDCAN2_Init(void) {
     }
     /* USER CODE BEGIN FDCAN2_Init 2 */
 
-    prv_fdcan_config_rx(&hfdcan2, CAN_COMMUNICATION_NETWORK_SECONDARY, FDCAN_FILTER_TO_RXFIFO1, FDCAN_IT_RX_FIFO1_NEW_MESSAGE);
+    prv_fdcan_config_rx(&hfdcan2);
 
     /* USER CODE END FDCAN2_Init 2 */
 }
@@ -303,6 +320,8 @@ void HAL_FDCAN_MspInit(FDCAN_HandleTypeDef *fdcanHandle) {
         /* FDCAN1 interrupt Init */
         HAL_NVIC_SetPriority(FDCAN1_IT0_IRQn, 0, 0);
         HAL_NVIC_EnableIRQ(FDCAN1_IT0_IRQn);
+        HAL_NVIC_SetPriority(FDCAN1_IT1_IRQn, 0, 0);
+        HAL_NVIC_EnableIRQ(FDCAN1_IT1_IRQn);
         /* USER CODE BEGIN FDCAN1_MspInit 1 */
 
         /* USER CODE END FDCAN1_MspInit 1 */
@@ -340,6 +359,8 @@ void HAL_FDCAN_MspInit(FDCAN_HandleTypeDef *fdcanHandle) {
         /* FDCAN2 interrupt Init */
         HAL_NVIC_SetPriority(FDCAN2_IT0_IRQn, 0, 0);
         HAL_NVIC_EnableIRQ(FDCAN2_IT0_IRQn);
+        HAL_NVIC_SetPriority(FDCAN2_IT1_IRQn, 0, 0);
+        HAL_NVIC_EnableIRQ(FDCAN2_IT1_IRQn);
         /* USER CODE BEGIN FDCAN2_MspInit 1 */
 
         /* USER CODE END FDCAN2_MspInit 1 */
@@ -366,6 +387,7 @@ void HAL_FDCAN_MspDeInit(FDCAN_HandleTypeDef *fdcanHandle) {
 
         /* FDCAN1 interrupt Deinit */
         HAL_NVIC_DisableIRQ(FDCAN1_IT0_IRQn);
+        HAL_NVIC_DisableIRQ(FDCAN1_IT1_IRQn);
         /* USER CODE BEGIN FDCAN1_MspDeInit 1 */
 
         /* USER CODE END FDCAN1_MspDeInit 1 */
@@ -387,6 +409,7 @@ void HAL_FDCAN_MspDeInit(FDCAN_HandleTypeDef *fdcanHandle) {
 
         /* FDCAN2 interrupt Deinit */
         HAL_NVIC_DisableIRQ(FDCAN2_IT0_IRQn);
+        HAL_NVIC_DisableIRQ(FDCAN2_IT1_IRQn);
         /* USER CODE BEGIN FDCAN2_MspDeInit 1 */
 
         /* USER CODE END FDCAN2_MspDeInit 1 */
@@ -405,11 +428,11 @@ void fdcan_start(void) {
 }
 
 enum CanCommunicationReturnCode fdcan_send_primary(const struct CanCommunicationFrame *frame) {
-    return prv_fdcan_send(&hfdcan1, frame);
+    return prv_fdcan_send(FDCAN_PRIMARY_HANDLE, frame);
 }
 
 enum CanCommunicationReturnCode fdcan_send_secondary(const struct CanCommunicationFrame *frame) {
-    return prv_fdcan_send(&hfdcan2, frame);
+    return prv_fdcan_send(FDCAN_SECONDARY_HANDLE, frame);
 }
 
 void HAL_FDCAN_RxFifo0Callback(FDCAN_HandleTypeDef *hfdcan, uint32_t RxFifo0ITs) {
@@ -420,7 +443,7 @@ void HAL_FDCAN_RxFifo0Callback(FDCAN_HandleTypeDef *hfdcan, uint32_t RxFifo0ITs)
             HAL_FDCAN_GetRxMessage(hfdcan, FDCAN_RX_FIFO0, &header, msg.data);
             msg.id = header.Identifier;
             msg.length = (uint8_t)EAGLETRT_API_MIN(header.DataLength, CAN_COMMUNICATIONS_FRAME_DATA_SIZE);
-            can_communications_api_add_to_rx_buffer(hfdcan == &hfdcan1 ? CAN_COMMUNICATION_NETWORK_PRIMARY : CAN_COMMUNICATION_NETWORK_SECONDARY, &msg);
+            can_communications_api_add_to_rx_buffer(prv_fdcan_network(hfdcan), &msg);
         }
     }
 }
@@ -433,7 +456,7 @@ void HAL_FDCAN_RxFifo1Callback(FDCAN_HandleTypeDef *hfdcan, uint32_t RxFifo1ITs)
             HAL_FDCAN_GetRxMessage(hfdcan, FDCAN_RX_FIFO1, &header, msg.data);
             msg.id = header.Identifier;
             msg.length = (uint8_t)EAGLETRT_API_MIN(header.DataLength, CAN_COMMUNICATIONS_FRAME_DATA_SIZE);
-            can_communications_api_add_to_rx_buffer(hfdcan == &hfdcan1 ? CAN_COMMUNICATION_NETWORK_PRIMARY : CAN_COMMUNICATION_NETWORK_SECONDARY, &msg);
+            can_communications_api_add_to_rx_buffer(prv_fdcan_network(hfdcan), &msg);
         }
     }
 }
@@ -453,7 +476,7 @@ void HAL_FDCAN_ErrorStatusCallback(FDCAN_HandleTypeDef *hfdcan, uint32_t ErrorSt
     if ((ErrorStatusITs & FDCAN_IR_BO) == 0U || (hfdcan->Instance->PSR & FDCAN_PSR_BO) == 0U) {
         return;
     }
-    prv_fdcan_bus_off_count[(hfdcan == &hfdcan1) ? 0U : 1U]++;
+    prv_fdcan_bus_off_count[prv_fdcan_network(hfdcan)]++;
     CLEAR_BIT(hfdcan->Instance->CCCR, FDCAN_CCCR_INIT);
 }
 
@@ -470,7 +493,8 @@ void fdcan_get_tx_diagnostics(enum CanCommunicationNetwork network, struct Fdcan
         return;
     }
     const uint32_t index = (network == CAN_COMMUNICATION_NETWORK_PRIMARY) ? 0U : 1U;
-    const FDCAN_GlobalTypeDef *instance = (index == 0U) ? hfdcan1.Instance : hfdcan2.Instance;
+    const FDCAN_HandleTypeDef *handle = (index == 0U) ? FDCAN_PRIMARY_HANDLE : FDCAN_SECONDARY_HANDLE;
+    const FDCAN_GlobalTypeDef *instance = handle->Instance;
     const uint32_t ecr = instance->ECR;
     const uint32_t psr = instance->PSR;
     *diagnostics = (struct FdcanTxDiagnostics){
@@ -480,6 +504,7 @@ void fdcan_get_tx_diagnostics(enum CanCommunicationNetwork network, struct Fdcan
         .error_passive = (psr & FDCAN_PSR_EP_Msk) != 0U,
         .bus_off = (psr & FDCAN_PSR_BO_Msk) != 0U,
         .tx_fifo_free = (instance->TXFQS & FDCAN_TXFQS_TFFL_Msk) >> FDCAN_TXFQS_TFFL_Pos,
+        .tx_fifo_size = handle->Init.TxFifoQueueElmtsNbr,
         .refused = prv_fdcan_tx[index].refused,
         .unjams = prv_fdcan_tx[index].unjams,
         .restricted_exits = prv_fdcan_tx[index].restricted_exits,

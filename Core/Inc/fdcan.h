@@ -43,6 +43,19 @@ extern FDCAN_HandleTypeDef hfdcan2;
 /* USER CODE BEGIN Private defines */
 
 /*!
+ * \brief Peripheral wired to the primary network: 1 = FDCAN1 (secondary on
+ *     FDCAN2), 2 = FDCAN2 (secondary on FDCAN1).
+ *
+ * \details Both peripherals have the same bit timing, filter slots and Tx
+ *     FIFO in the .ioc, so either can carry either network. Keep the
+ *     bootloader's BOOT_COM_CAN_CHANNEL_INDEX (blt_conf.h) at this value - 1,
+ *     or the wheel can't be reflashed over CAN.
+ */
+#ifndef FDCAN_PRIMARY_PERIPHERAL
+#define FDCAN_PRIMARY_PERIPHERAL 2
+#endif
+
+/*!
  * \brief Transmit health of one FDCAN, to tell apart why frames don't go out.
  *
  * \details A wheel that receives but sends nothing shows one of three
@@ -58,6 +71,7 @@ struct FdcanTxDiagnostics {
     bool error_passive;        /*!< PSR.EP */
     bool bus_off;              /*!< PSR.BO */
     uint32_t tx_fifo_free;     /*!< TXFQS.TFFL, free Tx FIFO elements */
+    uint32_t tx_fifo_size;     /*!< Tx FIFO elements (.ioc) */
     uint32_t refused;          /*!< Frames refused by a full Tx FIFO since boot */
     uint32_t unjams;           /*!< Times every pending request was cancelled */
     uint32_t restricted_exits; /*!< Times restricted operation mode was left */

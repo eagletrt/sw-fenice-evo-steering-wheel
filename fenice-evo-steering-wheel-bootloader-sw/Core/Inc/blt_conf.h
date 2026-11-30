@@ -98,8 +98,10 @@
 #define BOOT_COM_CAN_RX_MSG_ID (CAN_PRIMARY_MESSAGE_FRAME_ID_STEERINGWHEELFLASHINGRX /*| 0x80000000*/)
 /** \brief Configure number of bytes in the host->target CAN message. */
 #define BOOT_COM_CAN_RX_MAX_DATA (8)
-/** \brief Select the desired CAN peripheral as a zero based index. */
-#define BOOT_COM_CAN_CHANNEL_INDEX (0)
+/** \brief Select the desired CAN peripheral as a zero based index (0 = FDCAN1, 1 = FDCAN2).
+ *         Must be the firmware's FDCAN_PRIMARY_PERIPHERAL (fdcan.h) - 1: the flashing
+ *         IDs travel on the primary network. */
+#define BOOT_COM_CAN_CHANNEL_INDEX (1)
 
 /* The RS232 communication interface is selected by setting the BOOT_COM_RS232_ENABLE
  * configurable to 1. Configurable BOOT_COM_RS232_BAUDRATE selects the communication speed

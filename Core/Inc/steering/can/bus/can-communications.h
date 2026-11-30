@@ -69,8 +69,8 @@ enum CanCommunicationReturnCode {
  *     CAN_COMMUNICATION_NETWORK_COUNT.
  */
 enum CanCommunicationNetwork {
-    CAN_COMMUNICATION_NETWORK_PRIMARY,   /*!< Primary CAN bus (FDCAN1) */
-    CAN_COMMUNICATION_NETWORK_SECONDARY, /*!< Secondary CAN bus (FDCAN2) */
+    CAN_COMMUNICATION_NETWORK_PRIMARY,   /*!< Primary CAN bus (FDCAN_PRIMARY_PERIPHERAL in fdcan.h) */
+    CAN_COMMUNICATION_NETWORK_SECONDARY, /*!< Secondary CAN bus (the other FDCAN) */
     CAN_COMMUNICATION_NETWORK_COUNT,
 };
 

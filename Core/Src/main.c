@@ -202,7 +202,7 @@ EAGLETRT_STATIC void prv_main_read_health(struct WheelHealth *health) {
     health->can_receive_errors = can->receive_errors;
     health->can_bus_offs = can->bus_offs;
     health->can_tx_fifo_free = can->tx_fifo_free;
-    health->can_tx_fifo_size = hfdcan1.Init.TxFifoQueueElmtsNbr;
+    health->can_tx_fifo_size = can->tx_fifo_size;
     health->can_tx_refused = can->refused;
     health->can_tx_unjams = can->unjams;
     health->can_restricted = can->restricted_exits;
