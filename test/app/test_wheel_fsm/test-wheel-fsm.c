@@ -21,6 +21,7 @@ extern struct FlashMonitorHandler flash_monitor_handler;
 
 FAKE_VOID_FUNC(fake_enter_flash);
 FAKE_VOID_FUNC(fake_leave_flash);
+FAKE_VALUE_FUNC(bool, fake_mission_known);
 FAKE_VALUE_FUNC(bool, fake_parameters_on_change, enum InputsSharedParameterID, uint8_t);
 FAKE_VALUE_FUNC(enum CanCommunicationReturnCode, fake_send, const struct CanCommunicationFrame *);
 FAKE_VALUE_FUNC(enum CanCommunicationReturnCode, fake_on_receive, const struct CanCommunicationFrame *);
@@ -44,6 +45,7 @@ static struct WheelFsmConfig prv_make_config(void) {
         .post = &prv_post,
         .enter_flash = fake_enter_flash,
         .leave_flash = fake_leave_flash,
+        .mission_known = fake_mission_known,
     };
 }
 
@@ -67,6 +69,8 @@ static void prv_go(enum WheelFsmState state) {
 void setUp(void) {
     RESET_FAKE(fake_enter_flash);
     RESET_FAKE(fake_leave_flash);
+    RESET_FAKE(fake_mission_known);
+    fake_mission_known_fake.return_val = true;
     RESET_FAKE(fake_parameters_on_change);
     RESET_FAKE(fake_send);
     RESET_FAKE(fake_on_receive);
@@ -93,7 +97,8 @@ void setUp(void) {
     memset(&flash_monitor_handler, 0, sizeof(flash_monitor_handler));
 }
 
-void tearDown(void) {}
+void tearDown(void) {
+}
 
 /*!
  * \defgroup wheel_fsm_api_init Tests for wheel_fsm_api_init
@@ -115,6 +120,10 @@ void test_wheel_fsm_init_rejects_missing_fields(void) {
 
     config = prv_make_config();
     config.leave_flash = NULL;
+    TEST_ASSERT_EQUAL(WHEEL_FSM_RC_NULL_POINTER, wheel_fsm_api_init(&config));
+
+    config = prv_make_config();
+    config.mission_known = NULL;
     TEST_ASSERT_EQUAL(WHEEL_FSM_RC_NULL_POINTER, wheel_fsm_api_init(&config));
 }
 
@@ -152,6 +161,20 @@ void test_wheel_fsm_init_shows_the_logo_then_goes_to_idle(void) {
     TEST_ASSERT_EQUAL(WHEEL_FSM_STATE_INIT, wheel_fsm_api_get_state());
 
     prv_at(WHEEL_FSM_BOOT_LOGO_MS);
+    wheel_fsm_api_run_state();
+    TEST_ASSERT_EQUAL(WHEEL_FSM_STATE_IDLE, wheel_fsm_api_get_state());
+}
+
+void test_wheel_fsm_init_waits_for_the_ecu_mission(void) {
+    fake_mission_known_fake.return_val = false;
+    const struct WheelFsmConfig config = prv_make_config();
+    wheel_fsm_api_init(&config);
+    wheel_fsm_api_run_state();
+    prv_at(WHEEL_FSM_BOOT_LOGO_MS * 5U);
+    wheel_fsm_api_run_state();
+    TEST_ASSERT_EQUAL_MESSAGE(WHEEL_FSM_STATE_INIT, wheel_fsm_api_get_state(), "No page before the ECU has reported its mission (D57)");
+
+    fake_mission_known_fake.return_val = true;
     wheel_fsm_api_run_state();
     TEST_ASSERT_EQUAL(WHEEL_FSM_STATE_IDLE, wheel_fsm_api_get_state());
 }
@@ -434,14 +457,14 @@ void test_wheel_fsm_pages_only_go_back_to_the_menu(void) {
  */
 
 void test_wheel_fsm_can_status_mapping(void) {
-    TEST_ASSERT_EQUAL(CAN_PRIMARY_STEERINGWHEELFSM_STATUS_INIT, wheel_fsm_api_get_can_status(WHEEL_FSM_STATE_INIT));
-    TEST_ASSERT_EQUAL_MESSAGE(CAN_PRIMARY_STEERINGWHEELFSM_STATUS_IDLE, wheel_fsm_api_get_can_status(WHEEL_FSM_STATE_IDLE), "IDLE keeps the IDLE value until libcan has one for it");
-    TEST_ASSERT_EQUAL(CAN_PRIMARY_STEERINGWHEELFSM_STATUS_FLASH, wheel_fsm_api_get_can_status(WHEEL_FSM_STATE_FLASH));
-    TEST_ASSERT_EQUAL(CAN_PRIMARY_STEERINGWHEELFSM_STATUS_ERROR, wheel_fsm_api_get_can_status(WHEEL_FSM_STATE_ERROR));
-    TEST_ASSERT_EQUAL(CAN_PRIMARY_STEERINGWHEELFSM_STATUS_IDLE, wheel_fsm_api_get_can_status(WHEEL_FSM_STATE_MENU));
-    TEST_ASSERT_EQUAL(CAN_PRIMARY_STEERINGWHEELFSM_STATUS_IDLE, wheel_fsm_api_get_can_status(WHEEL_FSM_STATE_DEBUG));
-    TEST_ASSERT_EQUAL(CAN_PRIMARY_STEERINGWHEELFSM_STATUS_IDLE, wheel_fsm_api_get_can_status(WHEEL_FSM_STATE_CALIBRATION));
-    TEST_ASSERT_EQUAL(CAN_PRIMARY_STEERINGWHEELFSM_STATUS_IDLE, wheel_fsm_api_get_can_status(WHEEL_FSM_STATE_SCREEN_SAVER));
+    TEST_ASSERT_EQUAL(CAN_PRIMARY_STEERING_WHEEL_STATUS_INIT, wheel_fsm_api_get_can_status(WHEEL_FSM_STATE_INIT));
+    TEST_ASSERT_EQUAL(CAN_PRIMARY_STEERING_WHEEL_STATUS_IDLE, wheel_fsm_api_get_can_status(WHEEL_FSM_STATE_IDLE));
+    TEST_ASSERT_EQUAL(CAN_PRIMARY_STEERING_WHEEL_STATUS_FLASH, wheel_fsm_api_get_can_status(WHEEL_FSM_STATE_FLASH));
+    TEST_ASSERT_EQUAL(CAN_PRIMARY_STEERING_WHEEL_STATUS_FATAL, wheel_fsm_api_get_can_status(WHEEL_FSM_STATE_ERROR));
+    TEST_ASSERT_EQUAL(CAN_PRIMARY_STEERING_WHEEL_STATUS_MENU, wheel_fsm_api_get_can_status(WHEEL_FSM_STATE_MENU));
+    TEST_ASSERT_EQUAL(CAN_PRIMARY_STEERING_WHEEL_STATUS_DEBUG, wheel_fsm_api_get_can_status(WHEEL_FSM_STATE_DEBUG));
+    TEST_ASSERT_EQUAL(CAN_PRIMARY_STEERING_WHEEL_STATUS_CALIBRATION, wheel_fsm_api_get_can_status(WHEEL_FSM_STATE_CALIBRATION));
+    TEST_ASSERT_EQUAL(CAN_PRIMARY_STEERING_WHEEL_STATUS_SCREEN_SAVER, wheel_fsm_api_get_can_status(WHEEL_FSM_STATE_SCREEN_SAVER));
 }
 
 void test_wheel_fsm_state_names(void) {
@@ -466,6 +489,7 @@ int main(void) {
     RUN_TEST(test_wheel_fsm_run_state_before_init_fails);
 
     RUN_TEST(test_wheel_fsm_init_shows_the_logo_then_goes_to_idle);
+    RUN_TEST(test_wheel_fsm_init_waits_for_the_ecu_mission);
     RUN_TEST(test_wheel_fsm_post_failure_moves_to_error);
     RUN_TEST(test_wheel_fsm_init_follows_flash_and_comes_back);
 

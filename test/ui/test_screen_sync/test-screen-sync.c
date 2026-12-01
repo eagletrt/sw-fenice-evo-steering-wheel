@@ -10,6 +10,7 @@
  */
 
 #include "unity.h"
+#include "can-primary.h"
 #include "fff.h"
 #include "ui/screen/screen-api.h"
 #include "raster.h"
@@ -44,15 +45,15 @@ void test_screen_api_sync_reaches_the_dashboard(void) {
 }
 
 void test_screen_api_sync_unlocks_the_menu_only_with_the_ecu_idle(void) {
-    struct UIData snapshot = { .vehicle_state = UI_DATA_VEHICLE_STATE_IDLE };
+    struct UIData snapshot = { .ecu_state = CAN_PRIMARY_KRAKEN_STATUS_IDLE };
     screen_api_sync_data(&snapshot);
     TEST_ASSERT_TRUE(screen_handler.menu.unlocked);
 
-    snapshot.vehicle_state = UI_DATA_VEHICLE_STATE_TSON;
+    snapshot.ecu_state = CAN_PRIMARY_KRAKEN_STATUS_MANUAL_WAIT_TS_PRECHARGE;
     screen_api_sync_data(&snapshot);
     TEST_ASSERT_FALSE(screen_handler.menu.unlocked);
 
-    snapshot.vehicle_state = UI_DATA_VEHICLE_STATE_COUNT;
+    snapshot.ecu_state = UI_DATA_ECU_UNKNOWN;
     screen_api_sync_data(&snapshot);
     TEST_ASSERT_FALSE_MESSAGE(screen_handler.menu.unlocked, "an unknown ECU state locks the menu (A4)");
 }

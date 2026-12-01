@@ -51,34 +51,16 @@ EAGLETRT_STATIC struct SchedulerHandler scheduler_handler;
 /*!
  * \brief Mirror a parameter transition into the UI snapshot.
  *
- * \details TODO: the ECU is the source of truth for the control
- *     maps (power, regen, torque vectoring, launch control): the dashboard
- *     must show what the ECU reports (libcan message still to add), not what
- *     the wheel set. PTT stays local.
+ * \details Only PTT: the control maps on the dashboard come from the ECU's
+ *     ControlMaps report (D58), written by the router.
  *
  * \param parameter_id Parameter that changed.
  * \param value New value of the parameter.
  */
 EAGLETRT_STATIC void prv_scheduler_api_sync_parameter_to_ui(enum InputsSharedParameterID parameter_id, uint8_t value) {
-    struct UIData *ui_data = ui_data_api_get();
-    switch (parameter_id) {
-        case INPUTS_SHARED_PARAMETER_ID_POWER:
-            ui_data->power = value;
-            break;
-        case INPUTS_SHARED_PARAMETER_ID_REGEN:
-            ui_data->regen = value;
-            break;
-        case INPUTS_SHARED_PARAMETER_ID_TORQUE_VECTORING:
-            ui_data->torque = value;
-            break;
-        case INPUTS_SHARED_PARAMETER_ID_LAUNCH_CONTROL:
-            ui_data->slip_on = value;
-            break;
-        case INPUTS_SHARED_PARAMETER_ID_PTT:
-            ui_data->ptt = value;
-            break;
-        default:
-            break;
+    // The control maps on the dashboard are the ones the ECU reports (D58), not the wheel's.
+    if (parameter_id == INPUTS_SHARED_PARAMETER_ID_PTT) {
+        ui_data_api_get()->ptt = value;
     }
 }
 
@@ -114,6 +96,13 @@ EAGLETRT_STATIC bool prv_scheduler_api_on_parameter_change(enum InputsSharedPara
     return screen_api_on_parameter_change(parameter_id, value) == SCREEN_RC_OK;
 }
 
+/*!
+ * \brief The ECU has reported its mission: INIT may leave the boot logo (D57).
+ */
+EAGLETRT_STATIC bool prv_scheduler_api_mission_known(void) {
+    return ui_data_api_get()->mission_known != 0U;
+}
+
 EAGLETRT_STATIC void prv_scheduler_api_task_can_rx(uint32_t tick_ms) {
     EAGLETRT_API_UNUSED(tick_ms);
     EAGLETRT_API_UNUSED(can_communications_api_process_rx(CAN_COMMUNICATION_NETWORK_PRIMARY));
@@ -146,8 +135,13 @@ EAGLETRT_STATIC void prv_scheduler_api_task_can_button_status(uint32_t tick_ms) 
 
 EAGLETRT_STATIC void prv_scheduler_api_task_can_fsm_status(uint32_t tick_ms) {
     EAGLETRT_API_UNUSED(tick_ms);
-    const enum CanPrimarySteeringwheelfsmStatus status = wheel_fsm_api_get_can_status(wheel_fsm_api_get_state());
-    EAGLETRT_API_UNUSED(identity_api_send_state(status));
+    const enum CanPrimarySteeringWheelStatus status = wheel_fsm_api_get_can_status(wheel_fsm_api_get_state());
+    const struct UIData *ui_data = ui_data_api_get();
+    // Never on the bus before the ECU has reported its mission (D57); then the wheel asks for that same
+    // mission until it has a mission page (#11). AsMissions and AsMissionsSet share their values.
+    if (ui_data->mission_known != 0U) {
+        EAGLETRT_API_UNUSED(identity_api_send_state(status, (enum CanPrimaryAsMissionsSet)ui_data->mission));
+    }
     // The SW debug tab's own row: what this board reports about itself.
     ui_data_api_get()->boards[UI_DATA_BOARD_STEERING_WHEEL] = (struct UIDataBoardInfo){
         .commit = IDENTITY_VERSION_INFO_COMMIT_HASH,
@@ -517,6 +511,7 @@ enum SchedulerReturnCode scheduler_api_init(const struct SchedulerConfig *config
         .post = &scheduler_handler.config.post,
         .enter_flash = prv_scheduler_api_enter_flash,
         .leave_flash = prv_scheduler_api_leave_flash,
+        .mission_known = prv_scheduler_api_mission_known,
     };
     if (wheel_fsm_api_init(&fsm_config) != WHEEL_FSM_RC_OK) {
         return SCHEDULER_RC_ERROR;

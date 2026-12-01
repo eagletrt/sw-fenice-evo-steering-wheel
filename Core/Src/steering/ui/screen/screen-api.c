@@ -16,6 +16,7 @@
 #include "ui/debug/debug-api.h"
 #include "ui/debug/debug-tabs.h"
 #include "ui/menu/menu-api.h"
+#include "can-primary.h"
 #include "eagletrt.h"
 #include "ui/popup/popup-api.h"
 #include "raster-api.h"
@@ -219,7 +220,7 @@ enum ScreenReturnCode screen_api_sync_data(const struct UIData *ui_data) {
         return SCREEN_RC_NULL_POINTER;
     }
     // D22 + A4: only an ECU known to be IDLE unlocks the menu (unknown or stale is not IDLE).
-    menu_api_set_unlocked(&screen_handler.menu, ui_data->vehicle_state == UI_DATA_VEHICLE_STATE_IDLE);
+    menu_api_set_unlocked(&screen_handler.menu, ui_data->ecu_state == (uint8_t)CAN_PRIMARY_KRAKEN_STATUS_IDLE);
     // The debug tabs are many values: only the shown one, only while shown.
     if (screen_handler.view == SCREEN_VIEW_DEBUG && debug_api_sync(&screen_handler.debug, ui_data) != DEBUG_RC_OK) {
         return SCREEN_RC_ERROR;

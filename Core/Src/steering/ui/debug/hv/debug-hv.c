@@ -91,9 +91,9 @@ EAGLETRT_STATIC void prv_debug_hv_sync(struct DebugHandler *handler, const struc
         debug_api_no_value(handler, DEBUG_HV_PRECHARGE);
     } else {
         const uint8_t status = ui->boards[UI_DATA_BOARD_TSAC].status;
-        if (status == CAN_PRIMARY_TSACSTATUS_MAINBOARDSTATUS_PRECHARGE) {
+        if (status == CAN_PRIMARY_TSAC_MAINBOARD_STATUS_PRECHARGE_CHECK) {
             debug_api_text(handler, DEBUG_HV_PRECHARGE, DEBUG_COLOR_WARNING, "ACTIVE");
-        } else if (status == CAN_PRIMARY_TSACSTATUS_MAINBOARDSTATUS_AIRP_CHECK || status == CAN_PRIMARY_TSACSTATUS_MAINBOARDSTATUS_TS_ON) {
+        } else if (status == CAN_PRIMARY_TSAC_MAINBOARD_STATUS_AIRP_CHECK || status == CAN_PRIMARY_TSAC_MAINBOARD_STATUS_TS_ON) {
             debug_api_text(handler, DEBUG_HV_PRECHARGE, DEBUG_COLOR_OK, "DONE");
         } else {
             debug_api_text(handler, DEBUG_HV_PRECHARGE, DEBUG_COLOR_VALUE, "OFF");

@@ -30,23 +30,18 @@
  */
 // Ranges may hold messages nobody decodes (deserialized, then ignored):
 // fewer slots, cheap at their rates. Fast messages the screen does not use
-// stay out: SuspensionRear 0x4CD, SteeringEncoder 0x4DF, SuspensionFront 0x4E2.
+// stay out: SteeringEncoder 0x4F2 (5 ms), CurvilinearCoordinates 0x4EF (20 ms).
 #define CAN_COMMUNICATIONS_ROUTER_ID(name) CAN_PRIMARY_MESSAGE_FRAME_ID_##name
 EAGLETRT_STATIC const struct CanCommunicationsRouterFilter prv_router_api_primary_filters[] = {
     // Every <Board>FlashingTx/Rx pair, the wheel's own included (flash monitor).
     { CAN_COMMUNICATIONS_ROUTER_ID(ECUFLASHINGTX), CAN_COMMUNICATIONS_ROUTER_ID(STEERINGBOARDFLASHINGRX) },
-    { CAN_COMMUNICATIONS_ROUTER_ID(LVACESTIMATEDSOC), CAN_COMMUNICATIONS_ROUTER_ID(TSACMAINBOARDESTIMATEDSOC) },                        // 0x000-0x006: EcuFsm, pedals throttle, EBS
-    { CAN_COMMUNICATIONS_ROUTER_ID(PIPOSHUTDOWN), CAN_COMMUNICATIONS_ROUTER_ID(TSACMAINBOARDFEEDBACKSHUTDOWN) },                        // 0x199-0x1A2: shutdown nodes, TSAC status, current, voltage
-    { CAN_COMMUNICATIONS_ROUTER_ID(DASREARFSM), CAN_COMMUNICATIONS_ROUTER_ID(TYRETEMPERATUREREAR) },                                    // 0x4CB-0x4CC
-    { CAN_COMMUNICATIONS_ROUTER_ID(PIPOFSM), CAN_COMMUNICATIONS_ROUTER_ID(STEERINGFSM) },                                               // 0x4CE-0x4DE: PIPO, LVAC, cooling, steering board
-    { CAN_COMMUNICATIONS_ROUTER_ID(DASFRONTFSM), CAN_COMMUNICATIONS_ROUTER_ID(TYRETEMPERATUREFRONT) },                                  // 0x4E0-0x4E1
-    { CAN_COMMUNICATIONS_ROUTER_ID(INVERTERTEMPERATURE), CAN_COMMUNICATIONS_ROUTER_ID(IMUACCELERATION) },                               // 0x4E4-0x4ED: ECU, telemetry, IMU
-    { CAN_COMMUNICATIONS_ROUTER_ID(PEDALSFSM), CAN_COMMUNICATIONS_ROUTER_ID(PEDALSBRAKE) },                                             // 0x4F1-0x4F2
-    { CAN_COMMUNICATIONS_ROUTER_ID(TSACMAINBOARDTEMPERATUREINFO), CAN_COMMUNICATIONS_ROUTER_ID(TSACMAINBOARDTEMPERATUREINFO) },         // 0x4F9
-    { CAN_COMMUNICATIONS_ROUTER_ID(TSACMAINBOARDCOOLINGTEMPERATURE1), CAN_COMMUNICATIONS_ROUTER_ID(TSACMAINBOARDCOOLINGTEMPERATURE2) }, // 0x500-0x501
-    { CAN_COMMUNICATIONS_ROUTER_ID(TSACMAINBOARDFEEDBACK), CAN_COMMUNICATIONS_ROUTER_ID(TSACMAINBOARDFEEDBACK) },                       // 0x50E
-    { CAN_COMMUNICATIONS_ROUTER_ID(DASREARVERSION), CAN_COMMUNICATIONS_ROUTER_ID(ECULIBCANVERSIONINFO) },                               // 0x664-0x684: board versions
-    { CAN_COMMUNICATIONS_ROUTER_ID(TELEMETRYVERSIONINFO), CAN_COMMUNICATIONS_ROUTER_ID(TSACMAINBOARDLIBCANVERSIONINFO) },               // 0x686-0x694: telemetry, pedals, TSAC versions
+    { CAN_COMMUNICATIONS_ROUTER_ID(ECUFSM), CAN_COMMUNICATIONS_ROUTER_ID(TSACMAINBOARDESTIMATEDSOC) },                   // 0x000-0x007: EcuFsm, SoCs, throttle, EBS
+    { CAN_COMMUNICATIONS_ROUTER_ID(DASSHUTDOWN), CAN_COMMUNICATIONS_ROUTER_ID(TSACMAINBOARDFEEDBACKSHUTDOWN) },          // 0x199-0x1A2: shutdown nodes, TSAC status, current, voltage
+    { CAN_COMMUNICATIONS_ROUTER_ID(CONTROLMAPS), CAN_COMMUNICATIONS_ROUTER_ID(CONTROLMAPS) },                            // 0x332: the maps the ECU applies
+    { CAN_COMMUNICATIONS_ROUTER_ID(COOLINGMOTORTEMPERATURE), CAN_COMMUNICATIONS_ROUTER_ID(IMUACCELERATION) },            // 0x4CC-0x4ED: cooling, powertrain, LV, pedals, PIPO, laps, IMU
+    { CAN_COMMUNICATIONS_ROUTER_ID(STEERINGFSM), CAN_COMMUNICATIONS_ROUTER_ID(STEERINGFSM) },                            // 0x4F1
+    { CAN_COMMUNICATIONS_ROUTER_ID(TSACMAINBOARDTEMPERATUREINFO), CAN_COMMUNICATIONS_ROUTER_ID(TSACMAINBOARDFEEDBACK) }, // 0x4F9-0x50E: HV temperatures, feedbacks
+    { CAN_COMMUNICATIONS_ROUTER_ID(DASFRONTVERSIONINFO), CAN_COMMUNICATIONS_ROUTER_ID(TSACMAINBOARDLIBCANVERSION) },     // 0x669-0x694: board versions, pedal voltages
 };
 
 static_assert(sizeof(prv_router_api_primary_filters) / sizeof(prv_router_api_primary_filters[0]) == CAN_COMMUNICATIONS_ROUTER_PRIMARY_FILTER_COUNT,
@@ -56,29 +51,6 @@ static_assert(sizeof(prv_router_api_primary_filters) / sizeof(prv_router_api_pri
  * \brief Scale from the 0..1 state-of-charge libcan reports to a percentage.
  */
 #define CAN_COMMUNICATIONS_ROUTER_SOC_PERCENT (100.0F)
-
-/*!
- * \brief Whether an EcuFsm vehicle status belongs to the AS branch (the wheel shows the AS page).
- *
- * \details Not taken from prv_router_api_map_vehicle_state: AS_EMERGENCY maps
- *     to the generic ERROR there, but the car is still running its AS mission.
- *     TODO: stand-in only. Once libcan has the mission message the
- *     AS page MUST follow it, and no page may be shown before the selected
- *     mission is reported (rules).
- */
-EAGLETRT_STATIC bool prv_router_api_is_autonomous(uint8_t vehicle_status) {
-    switch ((enum CanPrimaryEcufsmVehiclestatus)vehicle_status) {
-        case CAN_PRIMARY_ECUFSM_VEHICLESTATUS_ASOFF:
-        case CAN_PRIMARY_ECUFSM_VEHICLESTATUS_AS_READY:
-        case CAN_PRIMARY_ECUFSM_VEHICLESTATUS_AS_R2D:
-        case CAN_PRIMARY_ECUFSM_VEHICLESTATUS_AS_DRIVING:
-        case CAN_PRIMARY_ECUFSM_VEHICLESTATUS_AS_FINISHED:
-        case CAN_PRIMARY_ECUFSM_VEHICLESTATUS_AS_EMERGENCY:
-            return true;
-        default:
-            return false;
-    }
-}
 
 /*!
  * \brief EcuFsm silence after which the ECU state is unknown again: three missed frames (A4).
@@ -121,32 +93,31 @@ EAGLETRT_STATIC const struct CanCommunicationsRouterSource prv_router_api_source
     [UI_DATA_SOURCE_MOTOR] = CAN_COMMUNICATIONS_ROUTER_SOURCE(motortemperature, MOTORTEMPERATURE),
     [UI_DATA_SOURCE_THROTTLE] = CAN_COMMUNICATIONS_ROUTER_SOURCE(pedalsthrottle, PEDALSTHROTTLE),
     [UI_DATA_SOURCE_BRAKE] = CAN_COMMUNICATIONS_ROUTER_SOURCE(pedalsbrake, PEDALSBRAKE),
-    [UI_DATA_SOURCE_LAP] = CAN_COMMUNICATIONS_ROUTER_SOURCE(currentlap, CURRENTLAP),
+    [UI_DATA_SOURCE_LAP] = CAN_COMMUNICATIONS_ROUTER_SOURCE(sectorinfo, SECTORINFO),
     [UI_DATA_SOURCE_HV_VOLTAGE] = CAN_COMMUNICATIONS_ROUTER_SOURCE(tsacmainboardvoltageinfo, TSACMAINBOARDVOLTAGEINFO),
     [UI_DATA_SOURCE_HV_CURRENT] = CAN_COMMUNICATIONS_ROUTER_SOURCE(tsacmainboardcurrentinfo, TSACMAINBOARDCURRENTINFO),
     [UI_DATA_SOURCE_HV_FEEDBACK] = CAN_COMMUNICATIONS_ROUTER_SOURCE(tsacmainboardfeedback, TSACMAINBOARDFEEDBACK),
     [UI_DATA_SOURCE_HV_STATUS] = CAN_COMMUNICATIONS_ROUTER_SOURCE(tsacstatus, TSACSTATUS),
     [UI_DATA_SOURCE_HV_SHUTDOWN] = CAN_COMMUNICATIONS_ROUTER_SOURCE(tsacmainboardshutdown, TSACMAINBOARDSHUTDOWN),
-    [UI_DATA_SOURCE_ECU_SHUTDOWN] = CAN_COMMUNICATIONS_ROUTER_SOURCE(shutdownstate, SHUTDOWNSTATE),
+    [UI_DATA_SOURCE_ECU_SHUTDOWN] = CAN_COMMUNICATIONS_ROUTER_SOURCE(shutdownecu, SHUTDOWNECU),
     [UI_DATA_SOURCE_HV_COOLING_1] = CAN_COMMUNICATIONS_ROUTER_SOURCE(tsacmainboardcoolingtemperature1, TSACMAINBOARDCOOLINGTEMPERATURE1),
     [UI_DATA_SOURCE_HV_COOLING_2] = CAN_COMMUNICATIONS_ROUTER_SOURCE(tsacmainboardcoolingtemperature2, TSACMAINBOARDCOOLINGTEMPERATURE2),
-    [UI_DATA_SOURCE_TORQUE] = CAN_COMMUNICATIONS_ROUTER_SOURCE(motortorque, MOTORTORQUE),
+    [UI_DATA_SOURCE_TORQUE] = CAN_COMMUNICATIONS_ROUTER_SOURCE(ecutorquerequested, ECUTORQUEREQUESTED),
     [UI_DATA_SOURCE_COOLING_MOTOR] = CAN_COMMUNICATIONS_ROUTER_SOURCE(coolingmotortemperature, COOLINGMOTORTEMPERATURE),
     [UI_DATA_SOURCE_COOLING_CIRCUIT] = CAN_COMMUNICATIONS_ROUTER_SOURCE(coolingcircuittemperature, COOLINGCIRCUITTEMPERATURE),
     [UI_DATA_SOURCE_COOLING_OUT] = CAN_COMMUNICATIONS_ROUTER_SOURCE(coolingout, COOLINGOUT),
-    [UI_DATA_SOURCE_TYRE_FRONT] = CAN_COMMUNICATIONS_ROUTER_SOURCE(tyretemperaturefront, TYRETEMPERATUREFRONT),
-    [UI_DATA_SOURCE_TYRE_REAR] = CAN_COMMUNICATIONS_ROUTER_SOURCE(tyretemperaturerear, TYRETEMPERATUREREAR),
     [UI_DATA_SOURCE_DAS_SHUTDOWN] = CAN_COMMUNICATIONS_ROUTER_SOURCE(dasshutdown, DASSHUTDOWN),
     [UI_DATA_SOURCE_PIPO_SHUTDOWN] = CAN_COMMUNICATIONS_ROUTER_SOURCE(piposhutdown, PIPOSHUTDOWN),
     [UI_DATA_SOURCE_EBS] = CAN_COMMUNICATIONS_ROUTER_SOURCE(brakesebs, BRAKESEBS),
     [UI_DATA_SOURCE_LV_VOLTAGE] = CAN_COMMUNICATIONS_ROUTER_SOURCE(lvacvoltageinfo, LVACVOLTAGEINFO),
     [UI_DATA_SOURCE_LV_TEMP] = CAN_COMMUNICATIONS_ROUTER_SOURCE(lvactemperatureinfo, LVACTEMPERATUREINFO),
     [UI_DATA_SOURCE_LV_STATUS] = CAN_COMMUNICATIONS_ROUTER_SOURCE(lvacfsm, LVACFSM),
-    [UI_DATA_SOURCE_PIPO_SUPPLY] = CAN_COMMUNICATIONS_ROUTER_SOURCE(powersupply, POWERSUPPLY),
+    [UI_DATA_SOURCE_PIPO_SUPPLY] = CAN_COMMUNICATIONS_ROUTER_SOURCE(pipopowersupply, PIPOPOWERSUPPLY),
     [UI_DATA_SOURCE_PIPO_LINES_LOW] = CAN_COMMUNICATIONS_ROUTER_SOURCE(linecurrentlowpower, LINECURRENTLOWPOWER),
     [UI_DATA_SOURCE_PIPO_LINES_HIGH] = CAN_COMMUNICATIONS_ROUTER_SOURCE(linecurrenthighpower, LINECURRENTHIGHPOWER),
     [UI_DATA_SOURCE_PIPO_LINES_AS] = CAN_COMMUNICATIONS_ROUTER_SOURCE(linecurrenthighpoweras, LINECURRENTHIGHPOWERAS),
     [UI_DATA_SOURCE_PIPO_STATUS] = CAN_COMMUNICATIONS_ROUTER_SOURCE(pipofsm, PIPOFSM),
+    [UI_DATA_SOURCE_PIPO_FUSES] = CAN_COMMUNICATIONS_ROUTER_SOURCE(pipofuses, PIPOFUSES),
     [UI_DATA_SOURCE_IMU_ACC] = CAN_COMMUNICATIONS_ROUTER_SOURCE(imuacceleration, IMUACCELERATION),
     [UI_DATA_SOURCE_IMU_GYRO] = CAN_COMMUNICATIONS_ROUTER_SOURCE(imuangularrate, IMUANGULARRATE),
     [UI_DATA_SOURCE_POSITION] = CAN_COMMUNICATIONS_ROUTER_SOURCE(estimatedvehicleposition, ESTIMATEDVEHICLEPOSITION),
@@ -155,21 +126,21 @@ EAGLETRT_STATIC const struct CanCommunicationsRouterSource prv_router_api_source
     [UI_DATA_SOURCE_DAS_FRONT_STATUS] = CAN_COMMUNICATIONS_ROUTER_SOURCE(dasfrontfsm, DASFRONTFSM),
     [UI_DATA_SOURCE_DAS_REAR_STATUS] = CAN_COMMUNICATIONS_ROUTER_SOURCE(dasrearfsm, DASREARFSM),
     [UI_DATA_SOURCE_TELEMETRY_STATUS] = CAN_COMMUNICATIONS_ROUTER_SOURCE(telemetryfsm, TELEMETRYFSM),
+    [UI_DATA_SOURCE_CONTROL_MAPS] = CAN_COMMUNICATIONS_ROUTER_SOURCE(controlmaps, CONTROLMAPS),
+    [UI_DATA_SOURCE_INVERTER_STATUS] = CAN_COMMUNICATIONS_ROUTER_SOURCE(invertertelemetry, INVERTERTELEMETRY),
+    [UI_DATA_SOURCE_MOTOR_SPEED] = CAN_COMMUNICATIONS_ROUTER_SOURCE(motorspeed, MOTORSPEED),
+    [UI_DATA_SOURCE_TORQUE_ACTUAL] = CAN_COMMUNICATIONS_ROUTER_SOURCE(motortorquereadings, MOTORTORQUEREADINGS),
+    [UI_DATA_SOURCE_BRAKE_BIAS] = CAN_COMMUNICATIONS_ROUTER_SOURCE(brakebias, BRAKEBIAS),
+    [UI_DATA_SOURCE_PEDALS_VOLTAGE] = CAN_COMMUNICATIONS_ROUTER_SOURCE(pedalsthrottlevoltages, PEDALSTHROTTLEVOLTAGES),
     // TODO(libcan): no message yet (can-placeholders.h), they stay stale.
-    [UI_DATA_SOURCE_INVERTER_STATUS] = { CAN_PLACEHOLDER_MESSAGE_ID, 0U },
-    [UI_DATA_SOURCE_MOTOR_SPEED] = { CAN_PLACEHOLDER_MESSAGE_ID, 0U },
-    [UI_DATA_SOURCE_TORQUE_ACTUAL] = { CAN_PLACEHOLDER_MESSAGE_ID, 0U },
+    [UI_DATA_SOURCE_TYRE_TEMP] = { CAN_PLACEHOLDER_MESSAGE_ID, 0U },
     [UI_DATA_SOURCE_TYRE_PRESSURE] = { CAN_PLACEHOLDER_MESSAGE_ID, 0U },
     [UI_DATA_SOURCE_DISC_TEMP] = { CAN_PLACEHOLDER_MESSAGE_ID, 0U },
     [UI_DATA_SOURCE_COOLING_TANK] = { CAN_PLACEHOLDER_MESSAGE_ID, 0U },
-    [UI_DATA_SOURCE_BRAKE_BIAS] = { CAN_PLACEHOLDER_MESSAGE_ID, 0U },
-    [UI_DATA_SOURCE_PEDALS_VOLTAGE] = { CAN_PLACEHOLDER_MESSAGE_ID, 0U },
     [UI_DATA_SOURCE_GPS] = { CAN_PLACEHOLDER_MESSAGE_ID, 0U },
     [UI_DATA_SOURCE_PC_AS] = { CAN_PLACEHOLDER_MESSAGE_ID, 0U },
-    [UI_DATA_SOURCE_MISSION] = { CAN_PLACEHOLDER_MESSAGE_ID, 0U },
     [UI_DATA_SOURCE_EBS_STATE] = { CAN_PLACEHOLDER_MESSAGE_ID, 0U },
-    [UI_DATA_SOURCE_PIPO_FUSES] = { CAN_PLACEHOLDER_MESSAGE_ID, 0U },
-    [UI_DATA_SOURCE_PIPO_CHARGER] = { CAN_PLACEHOLDER_MESSAGE_ID, 0U },
+    [UI_DATA_SOURCE_LV_CHARGE] = { CAN_PLACEHOLDER_MESSAGE_ID, 0U },
     [UI_DATA_SOURCE_SHUTDOWN_EXTRA] = { CAN_PLACEHOLDER_MESSAGE_ID, 0U },
     [UI_DATA_SOURCE_SUSPENSION] = { CAN_PLACEHOLDER_MESSAGE_ID, 0U },
     [UI_DATA_SOURCE_LV_REASON] = { CAN_PLACEHOLDER_MESSAGE_ID, 0U },
@@ -207,16 +178,39 @@ EAGLETRT_STATIC void prv_router_api_mark_fresh(uint32_t id) {
 /*!
  * \brief The ECU went silent: its state is unknown again (A4, the menu locks).
  *
+ * \details The mission is kept: the AS page and the input filter stay as the
+ *     ECU last reported them rather than falling back to manual.
+ *
  * \param context Unused.
  */
 EAGLETRT_STATIC void prv_router_api_on_ecu_stale(void *context) {
     EAGLETRT_API_UNUSED(context);
-    ui_data_api_get()->vehicle_state = (uint8_t)UI_DATA_VEHICLE_STATE_COUNT;
-    ui_data_api_get()->autonomous = 0U; // stand-in; TODO: no page without a reported mission (D57)
+    ui_data_api_get()->ecu_state = UI_DATA_ECU_UNKNOWN;
+}
+
+/*!
+ * \brief How long the dashboard shows the time of the lap just finished.
+ */
+#define CAN_COMMUNICATIONS_ROUTER_LAST_LAP_MS (2000U)
+
+/*!
+ * \brief Started when a lap ends, hides the last lap time when it expires.
+ */
+EAGLETRT_STATIC timeout_id prv_router_api_last_lap_timeout;
+
+/*!
+ * \brief The last lap time was shown long enough: back to the delta.
+ *
+ * \param context Unused.
+ */
+EAGLETRT_STATIC void prv_router_api_on_last_lap_shown(void *context) {
+    EAGLETRT_API_UNUSED(context);
+    ui_data_api_get()->last_lap_shown = 0U;
 }
 
 enum CanCommunicationReturnCode can_communications_router_api_init(void) {
-    if (timeout_api_create(CAN_COMMUNICATIONS_ROUTER_ECU_STALE_MS, prv_router_api_on_ecu_stale, NULL, &prv_router_api_ecu_timeout) != TIMEOUT_RC_OK) {
+    if (timeout_api_create(CAN_COMMUNICATIONS_ROUTER_ECU_STALE_MS, prv_router_api_on_ecu_stale, NULL, &prv_router_api_ecu_timeout) != TIMEOUT_RC_OK ||
+        timeout_api_create(CAN_COMMUNICATIONS_ROUTER_LAST_LAP_MS, prv_router_api_on_last_lap_shown, NULL, &prv_router_api_last_lap_timeout) != TIMEOUT_RC_OK) {
         return CAN_COMMUNICATION_RC_ERROR;
     }
     for (uint8_t source = 0U; source < UI_DATA_SOURCE_FIRST_PLACEHOLDER; source++) {
@@ -245,7 +239,7 @@ enum CanCommunicationReturnCode can_communications_router_api_init(void) {
  */
 EAGLETRT_STATIC enum CanCommunicationReturnCode prv_router_api_queue_primary(
     enum CanPrimaryMessageFrameId frame_id,
-    union CanPrimaryMessages *message,
+    union CanPrimaryMessage *message,
     uint8_t length) {
     struct CanCommunicationFrame frame;
     if (can_primary_api_serialize_from_id(frame_id, message, frame.data) == -1) {
@@ -257,10 +251,14 @@ EAGLETRT_STATIC enum CanCommunicationReturnCode prv_router_api_queue_primary(
 }
 
 enum CanCommunicationReturnCode can_communications_router_api_send_button_status(void) {
-    union CanPrimaryMessages message;
+    // Nothing goes to the car before the ECU has reported its mission (D57).
+    if (ui_data_api_get()->mission_known == 0U) {
+        return CAN_COMMUNICATION_RC_OK;
+    }
+    union CanPrimaryMessage message;
     message.steeringwheelbuttonstatus = (struct CanPrimarySteeringwheelbuttonstatus){
-        .tson = parameters_api_get(INPUTS_SHARED_PARAMETER_ID_TS_ON),
-        .ptt = parameters_api_get(INPUTS_SHARED_PARAMETER_ID_PTT),
+        .tson = parameters_api_get(INPUTS_SHARED_PARAMETER_ID_TS_ON) != 0U,
+        .ptt = parameters_api_get(INPUTS_SHARED_PARAMETER_ID_PTT) != 0U,
     };
     return prv_router_api_queue_primary(
         CAN_PRIMARY_MESSAGE_FRAME_ID_STEERINGWHEELBUTTONSTATUS,
@@ -269,12 +267,16 @@ enum CanCommunicationReturnCode can_communications_router_api_send_button_status
 }
 
 enum CanCommunicationReturnCode can_communications_router_api_send_control_maps(void) {
-    union CanPrimaryMessages message;
+    // The wheel starts from the maps the ECU reports (D58): nothing until it has.
+    if (ui_data_api_get()->maps_known == 0U) {
+        return CAN_COMMUNICATION_RC_OK;
+    }
+    union CanPrimaryMessage message;
     message.controlmapsset = (struct CanPrimaryControlmapsset){
         .power = (float)parameters_api_get(INPUTS_SHARED_PARAMETER_ID_POWER) / (float)INPUTS_SHARED_PARAMETER_NUMERIC_MAX,
-        .torquevectoring = (float)parameters_api_get(INPUTS_SHARED_PARAMETER_ID_TORQUE_VECTORING) / (float)INPUTS_SHARED_PARAMETER_NUMERIC_MAX,
+        .torque_vectoring = (float)parameters_api_get(INPUTS_SHARED_PARAMETER_ID_TORQUE_VECTORING) / (float)INPUTS_SHARED_PARAMETER_NUMERIC_MAX,
         .regen = (float)parameters_api_get(INPUTS_SHARED_PARAMETER_ID_REGEN) / (float)INPUTS_SHARED_PARAMETER_NUMERIC_MAX,
-        .launchcontrol = parameters_api_get(INPUTS_SHARED_PARAMETER_ID_LAUNCH_CONTROL),
+        .slip = parameters_api_get(INPUTS_SHARED_PARAMETER_ID_LAUNCH_CONTROL) != 0U,
     };
     return prv_router_api_queue_primary(
         CAN_PRIMARY_MESSAGE_FRAME_ID_CONTROLMAPSSET,
@@ -294,12 +296,12 @@ enum CanCommunicationReturnCode can_communications_router_api_send_control_maps(
  * \retval CAN_COMMUNICATION_RC_ERROR if libcan failed to serialize.
  */
 EAGLETRT_STATIC enum CanCommunicationReturnCode prv_router_api_send_driver_action(void) {
-    union CanPrimaryMessages message;
+    union CanPrimaryMessage message;
     message.driveraction = (struct CanPrimaryDriveraction){
-        .log = parameters_api_get(INPUTS_SHARED_PARAMETER_ID_TELEMETRY_LOG),
-        .marker = 0U,
-        .ok = parameters_api_get(INPUTS_SHARED_PARAMETER_ID_DRIVER_OK),
-        .repeat = parameters_api_get(INPUTS_SHARED_PARAMETER_ID_DRIVER_REPEAT),
+        .log = parameters_api_get(INPUTS_SHARED_PARAMETER_ID_TELEMETRY_LOG) != 0U,
+        .marker = false,
+        .ok = parameters_api_get(INPUTS_SHARED_PARAMETER_ID_DRIVER_OK) != 0U,
+        .repeat = parameters_api_get(INPUTS_SHARED_PARAMETER_ID_DRIVER_REPEAT) != 0U,
     };
     return prv_router_api_queue_primary(
         CAN_PRIMARY_MESSAGE_FRAME_ID_DRIVERACTION,
@@ -333,42 +335,56 @@ enum CanCommunicationReturnCode can_communications_router_api_on_parameter_chang
 }
 
 /*!
- * \brief Map an EcuFsm vehicle status onto the dashboard's state label.
- *
- * \param vehicle_status The raw CanPrimaryEcufsmVehiclestatus value.
- *
- * \return The matching UIDataVehicleState.
+ * \brief A control map the ECU reports, 0..1, as the wheel's 0..INPUTS_SHARED_PARAMETER_NUMERIC_MAX level.
  */
-EAGLETRT_STATIC enum UIDataVehicleState prv_router_api_map_vehicle_state(uint8_t vehicle_status) {
-    switch ((enum CanPrimaryEcufsmVehiclestatus)vehicle_status) {
-        case CAN_PRIMARY_ECUFSM_VEHICLESTATUS_PRECHARGE:
-            return UI_DATA_VEHICLE_STATE_PRECHARGE;
+EAGLETRT_STATIC uint8_t prv_router_api_map_level(float fraction) {
+    return (uint8_t)EAGLETRT_API_CLAMP(lroundf(fraction * (float)INPUTS_SHARED_PARAMETER_NUMERIC_MAX), 0L, (long)INPUTS_SHARED_PARAMETER_NUMERIC_MAX);
+}
 
-        case CAN_PRIMARY_ECUFSM_VEHICLESTATUS_TSON:
-            return UI_DATA_VEHICLE_STATE_TSON;
-
-        case CAN_PRIMARY_ECUFSM_VEHICLESTATUS_R2D:
-            return UI_DATA_VEHICLE_STATE_DRIVE;
-
-        case CAN_PRIMARY_ECUFSM_VEHICLESTATUS_ASOFF:
-        case CAN_PRIMARY_ECUFSM_VEHICLESTATUS_AS_READY:
-        case CAN_PRIMARY_ECUFSM_VEHICLESTATUS_AS_DRIVING:
-        case CAN_PRIMARY_ECUFSM_VEHICLESTATUS_AS_R2D:
-        case CAN_PRIMARY_ECUFSM_VEHICLESTATUS_AS_FINISHED:
-            return UI_DATA_VEHICLE_STATE_AUTONOMOUS;
-
-        case CAN_PRIMARY_ECUFSM_VEHICLESTATUS_ERROR:
-        case CAN_PRIMARY_ECUFSM_VEHICLESTATUS_AS_EMERGENCY:
-            return UI_DATA_VEHICLE_STATE_ERROR;
-
-        case CAN_PRIMARY_ECUFSM_VEHICLESTATUS_DISCHARGE:
-            return UI_DATA_VEHICLE_STATE_DISCHARGE;
-
-        case CAN_PRIMARY_ECUFSM_VEHICLESTATUS_INIT:
-        case CAN_PRIMARY_ECUFSM_VEHICLESTATUS_IDLE:
-        default:
-            return UI_DATA_VEHICLE_STATE_IDLE;
+/*!
+ * \brief The ECU reported the control maps it applies: show them, and the first
+ *     time start the wheel's own maps from them (D58).
+ */
+EAGLETRT_STATIC void prv_router_api_on_control_maps(const struct CanPrimaryControlmaps *maps) {
+    struct UIData *ui_data = ui_data_api_get();
+    ui_data->power = prv_router_api_map_level(maps->power);
+    ui_data->regen = prv_router_api_map_level(maps->regen);
+    ui_data->torque = prv_router_api_map_level(maps->torque_vectoring);
+    ui_data->slip_on = maps->slip ? 1U : 0U;
+    if (ui_data->maps_known != 0U) {
+        return;
     }
+    // Once only: afterwards the wheel's maps follow its knobs, and a report lagging behind a turn must not undo it.
+    ui_data->maps_known = 1U;
+    EAGLETRT_API_UNUSED(parameters_api_adopt(INPUTS_SHARED_PARAMETER_ID_POWER, ui_data->power));
+    EAGLETRT_API_UNUSED(parameters_api_adopt(INPUTS_SHARED_PARAMETER_ID_REGEN, ui_data->regen));
+    EAGLETRT_API_UNUSED(parameters_api_adopt(INPUTS_SHARED_PARAMETER_ID_TORQUE_VECTORING, ui_data->torque));
+    EAGLETRT_API_UNUSED(parameters_api_adopt(INPUTS_SHARED_PARAMETER_ID_LAUNCH_CONTROL, ui_data->slip_on));
+}
+
+/*!
+ * \brief Lap progress from SectorInfo: lap, delta, the status of the sector
+ *     just reported, and the time of a lap that just ended (shown for 2 s).
+ */
+EAGLETRT_STATIC void prv_router_api_on_sector(const struct CanPrimarySectorinfo *sector) {
+    struct UIData *ui_data = ui_data_api_get();
+    const bool new_lap = ui_data->sector_count != 0U && sector->lap != ui_data->lap_current;
+    if (new_lap || ui_data->sector_count != sector->count) {
+        memset(ui_data->sector_status, CAN_PRIMARY_SECTOR_STATUS_INVALID, sizeof(ui_data->sector_status));
+    }
+    if (new_lap) {
+        // SectorInfo.time is the previous lap's time (user, 2026-12-01).
+        ui_data->last_lap_ms = (uint32_t)lroundf(sector->time * CAN_COMMUNICATIONS_ROUTER_MS_PER_SECOND);
+        ui_data->last_lap_shown = 1U;
+        EAGLETRT_API_UNUSED(timeout_api_start(prv_router_api_last_lap_timeout));
+    }
+    ui_data->sector_count = (uint8_t)EAGLETRT_API_MIN(sector->count, UI_DATA_SECTOR_MAX);
+    if (sector->index >= 1U && sector->index <= ui_data->sector_count) {
+        ui_data->sector_status[sector->index - 1U] = (uint8_t)sector->status;
+    }
+    ui_data->lap_current = sector->lap;
+    // libcan decodes the delta in seconds, the dashboard shows ms.
+    ui_data->lap_delta_ms = (int32_t)lroundf(sector->delta_best_lap * CAN_COMMUNICATIONS_ROUTER_MS_PER_SECOND);
 }
 
 /*!
@@ -436,7 +452,7 @@ enum CanCommunicationReturnCode can_communications_router_api_receive_primary(co
     uint8_t payload[CAN_COMMUNICATIONS_FRAME_DATA_SIZE];
     memcpy(payload, frame->data, sizeof(payload));
 
-    union CanPrimaryMessages decoded;
+    union CanPrimaryMessage decoded;
     struct UIData *ui_data = ui_data_api_get();
 
     // Every frame that gets here is decoded: the FDCAN filter
@@ -449,10 +465,12 @@ enum CanCommunicationReturnCode can_communications_router_api_receive_primary(co
 
     switch ((enum CanPrimaryMessageFrameId)frame->id) {
         case CAN_PRIMARY_MESSAGE_FRAME_ID_ECUFSM:
-            ui_data->vehicle_state = (uint8_t)prv_router_api_map_vehicle_state(decoded.ecufsm.vehiclestatus);
-            ui_data->autonomous = prv_router_api_is_autonomous(decoded.ecufsm.vehiclestatus) ? 1U : 0U;
-            ui_data->ecu_status = decoded.ecufsm.vehiclestatus;
-            ui_data->boards[UI_DATA_BOARD_ECU].status = decoded.ecufsm.vehiclestatus;
+            ui_data->ecu_state = (uint8_t)decoded.ecufsm.kraken_status;
+            ui_data->as_status = (uint8_t)decoded.ecufsm.as_status;
+            ui_data->mission = (uint8_t)decoded.ecufsm.mission;
+            ui_data->mission_known = 1U;
+            ui_data->autonomous = (decoded.ecufsm.mission != CAN_PRIMARY_AS_MISSIONS_MANUAL) ? 1U : 0U;
+            ui_data->boards[UI_DATA_BOARD_ECU].status = (uint8_t)decoded.ecufsm.kraken_status;
             EAGLETRT_API_UNUSED(timeout_api_start(prv_router_api_ecu_timeout));
             break;
 
@@ -469,25 +487,23 @@ enum CanCommunicationReturnCode can_communications_router_api_receive_primary(co
 
         case CAN_PRIMARY_MESSAGE_FRAME_ID_INVERTERTEMPERATURE:
             ui_data->inverter_temp = prv_router_api_hottest(
-                decoded.invertertemperature.temperaturefl,
-                decoded.invertertemperature.temperaturefr,
-                decoded.invertertemperature.temperaturerl,
-                decoded.invertertemperature.temperaturerr);
-            ui_data->powertrain.inverter_temp = CAN_COMMUNICATIONS_ROUTER_CORNERS(decoded.invertertemperature, temperature);
+                decoded.invertertemperature.temperature_fl,
+                decoded.invertertemperature.temperature_fr,
+                decoded.invertertemperature.temperature_rl,
+                decoded.invertertemperature.temperature_rr);
+            ui_data->powertrain.inverter_temp = CAN_COMMUNICATIONS_ROUTER_CORNERS(decoded.invertertemperature, temperature_);
             break;
 
         case CAN_PRIMARY_MESSAGE_FRAME_ID_MOTORTEMPERATURE:
-            ui_data->motor_fl_temp = (int16_t)decoded.motortemperature.temperaturefl;
-            ui_data->motor_fr_temp = (int16_t)decoded.motortemperature.temperaturefr;
-            ui_data->motor_rl_temp = (int16_t)decoded.motortemperature.temperaturerl;
-            ui_data->motor_rr_temp = (int16_t)decoded.motortemperature.temperaturerr;
-            ui_data->powertrain.motor_temp = CAN_COMMUNICATIONS_ROUTER_CORNERS(decoded.motortemperature, temperature);
+            ui_data->motor_fl_temp = (int16_t)decoded.motortemperature.temperature_fl;
+            ui_data->motor_fr_temp = (int16_t)decoded.motortemperature.temperature_fr;
+            ui_data->motor_rl_temp = (int16_t)decoded.motortemperature.temperature_rl;
+            ui_data->motor_rr_temp = (int16_t)decoded.motortemperature.temperature_rr;
+            ui_data->powertrain.motor_temp = CAN_COMMUNICATIONS_ROUTER_CORNERS(decoded.motortemperature, temperature_);
             break;
 
-        case CAN_PRIMARY_MESSAGE_FRAME_ID_CURRENTLAP:
-            ui_data->lap_current = decoded.currentlap.number;
-            // libcan decodes the delta in seconds, the dashboard shows ms.
-            ui_data->lap_delta_ms = (int32_t)(decoded.currentlap.deltabestlap * CAN_COMMUNICATIONS_ROUTER_MS_PER_SECOND);
+        case CAN_PRIMARY_MESSAGE_FRAME_ID_SECTORINFO:
+            prv_router_api_on_sector(&decoded.sectorinfo);
             break;
 
         case CAN_PRIMARY_MESSAGE_FRAME_ID_LVACESTIMATEDSOC:
@@ -504,22 +520,22 @@ enum CanCommunicationReturnCode can_communications_router_api_receive_primary(co
             ui_data->pedals.apps_percent[0] = decoded.pedalsthrottle.apps1 * CAN_COMMUNICATIONS_ROUTER_SOC_PERCENT;
             ui_data->pedals.apps_percent[1] = decoded.pedalsthrottle.apps2 * CAN_COMMUNICATIONS_ROUTER_SOC_PERCENT;
             ui_data->pedals.apps_percent[2] = decoded.pedalsthrottle.apps3 * CAN_COMMUNICATIONS_ROUTER_SOC_PERCENT;
-            ui_data->pedals.plausibility = decoded.pedalsthrottle.plausibility;
+            ui_data->pedals.plausibility = (uint8_t)decoded.pedalsthrottle.plausibility;
             break;
 
         case CAN_PRIMARY_MESSAGE_FRAME_ID_PEDALSBRAKE: {
             // No brake travel sensor yet: the highest pressure, 1 % per bar (0-1 bar = 0 %, 100 bar = 100 %).
-            const int16_t bar = prv_router_api_hottest(decoded.pedalsbrake.pressurefl, decoded.pedalsbrake.pressurefr, decoded.pedalsbrake.pressurerl, decoded.pedalsbrake.pressurerr);
+            const int16_t bar = prv_router_api_hottest(decoded.pedalsbrake.pressure_fl, decoded.pedalsbrake.pressure_fr, decoded.pedalsbrake.pressure_rl, decoded.pedalsbrake.pressure_rr);
             ui_data->brake_percent = (uint8_t)EAGLETRT_API_CLAMP(bar, 0, 100);
-            ui_data->pedals.pressure_bar = CAN_COMMUNICATIONS_ROUTER_CORNERS(decoded.pedalsbrake, pressure);
+            ui_data->pedals.pressure_bar = CAN_COMMUNICATIONS_ROUTER_CORNERS(decoded.pedalsbrake, pressure_);
             ui_data->pedals.brake_travel = decoded.pedalsbrake.travel * CAN_COMMUNICATIONS_ROUTER_SOC_PERCENT;
-            ui_data->pedals.bots_v = decoded.pedalsbrake.botsvoltage;
-            ui_data->shutdown_v[SHUTDOWN_NODE_BOTS] = decoded.pedalsbrake.botsvoltage;
+            ui_data->pedals.bots_v = decoded.pedalsbrake.bots_voltage;
+            ui_data->shutdown_v[SHUTDOWN_NODE_BOTS] = decoded.pedalsbrake.bots_voltage;
             break;
         }
 
         case CAN_PRIMARY_MESSAGE_FRAME_ID_TSACMAINBOARDFEEDBACKSHUTDOWN:
-            ui_data->shutdown_v[SHUTDOWN_NODE_SD_END] = decoded.tsacmainboardfeedbackshutdown.sdend;
+            ui_data->shutdown_v[SHUTDOWN_NODE_SD_END] = decoded.tsacmainboardfeedbackshutdown.sd_end;
             break;
 
         case CAN_PRIMARY_MESSAGE_FRAME_ID_TSACMAINBOARDVOLTAGEINFO:
@@ -535,28 +551,27 @@ enum CanCommunicationReturnCode can_communications_router_api_receive_primary(co
             break;
 
         case CAN_PRIMARY_MESSAGE_FRAME_ID_TSACMAINBOARDFEEDBACK:
-            // "Open command" bits: an AIR is commanded closed when its bit is clear.
-            ui_data->hv.airp_closed = (decoded.tsacmainboardfeedback.airpopencom == 0U) ? 1U : 0U;
-            ui_data->hv.airn_closed = (decoded.tsacmainboardfeedback.airnopencom == 0U) ? 1U : 0U;
-            ui_data->hv.airp_mec_v = decoded.tsacmainboardfeedback.airpopenmec;
-            ui_data->hv.airn_mec_v = decoded.tsacmainboardfeedback.airnopenmec;
-            ui_data->hv.tsal_green_v = decoded.tsacmainboardfeedback.tsalgreen;
-            ui_data->hv.plausible = decoded.tsacmainboardfeedback.plausiblestate;
-            ui_data->hv.ams_fault = decoded.tsacmainboardfeedback.bmsfaultcockpitled;
-            ui_data->hv.imd_fault = decoded.tsacmainboardfeedback.imdfaultcockpitled;
+            ui_data->hv.airp_closed = decoded.tsacmainboardfeedback.airp_close_com ? 1U : 0U;
+            ui_data->hv.airn_closed = decoded.tsacmainboardfeedback.airn_close_com ? 1U : 0U;
+            ui_data->hv.airp_mec_v = decoded.tsacmainboardfeedback.airp_open_mec;
+            ui_data->hv.airn_mec_v = decoded.tsacmainboardfeedback.airn_open_mec;
+            ui_data->hv.tsal_green_v = decoded.tsacmainboardfeedback.tsal_green;
+            ui_data->hv.plausible = decoded.tsacmainboardfeedback.plausible_state ? 1U : 0U;
+            ui_data->hv.ams_fault = decoded.tsacmainboardfeedback.ams_fault_cockpit_led ? 1U : 0U;
+            ui_data->hv.imd_fault = decoded.tsacmainboardfeedback.imd_fault_cockpit_led ? 1U : 0U;
             break;
 
         case CAN_PRIMARY_MESSAGE_FRAME_ID_TSACSTATUS:
-            ui_data->boards[UI_DATA_BOARD_TSAC].status = decoded.tsacstatus.mainboardstatus;
+            ui_data->boards[UI_DATA_BOARD_TSAC].status = (uint8_t)decoded.tsacstatus.mainboard_status;
             break;
 
         case CAN_PRIMARY_MESSAGE_FRAME_ID_TSACMAINBOARDSHUTDOWN:
-            ui_data->shutdown_v[SHUTDOWN_NODE_AMS] = decoded.tsacmainboardshutdown.amsvoltage;
-            ui_data->shutdown_v[SHUTDOWN_NODE_IMD] = decoded.tsacmainboardshutdown.imdvoltage;
+            ui_data->shutdown_v[SHUTDOWN_NODE_AMS] = decoded.tsacmainboardshutdown.ams_voltage;
+            ui_data->shutdown_v[SHUTDOWN_NODE_IMD] = decoded.tsacmainboardshutdown.imd_voltage;
             break;
 
-        case CAN_PRIMARY_MESSAGE_FRAME_ID_SHUTDOWNSTATE:
-            ui_data->shutdown_v[SHUTDOWN_NODE_ECU] = decoded.shutdownstate.voltageout;
+        case CAN_PRIMARY_MESSAGE_FRAME_ID_SHUTDOWNECU:
+            ui_data->shutdown_v[SHUTDOWN_NODE_ECU] = decoded.shutdownecu.voltage_out;
             break;
 
         case CAN_PRIMARY_MESSAGE_FRAME_ID_TSACMAINBOARDCOOLINGTEMPERATURE1:
@@ -572,47 +587,74 @@ enum CanCommunicationReturnCode can_communications_router_api_receive_primary(co
             ui_data->hv.cooling[6] = decoded.tsacmainboardcoolingtemperature2.outlet6;
             break;
 
-        case CAN_PRIMARY_MESSAGE_FRAME_ID_MOTORTORQUE:
-            ui_data->powertrain.torque = CAN_COMMUNICATIONS_ROUTER_CORNERS(decoded.motortorque, torque);
+        case CAN_PRIMARY_MESSAGE_FRAME_ID_ECUTORQUEREQUESTED:
+            ui_data->powertrain.torque = CAN_COMMUNICATIONS_ROUTER_CORNERS(decoded.ecutorquerequested, torque_);
+            break;
+
+        case CAN_PRIMARY_MESSAGE_FRAME_ID_MOTORTORQUEREADINGS: {
+            const struct UIDataCorners torque = CAN_COMMUNICATIONS_ROUTER_CORNERS(decoded.motortorquereadings, torque_);
+            ui_data_api_window_push(&ui_data->powertrain.torque_window, &torque);
+            break;
+        }
+
+        case CAN_PRIMARY_MESSAGE_FRAME_ID_MOTORSPEED: {
+            const struct UIDataCorners rpm = CAN_COMMUNICATIONS_ROUTER_CORNERS(decoded.motorspeed, speed_);
+            ui_data_api_window_push(&ui_data->powertrain.rpm_window, &rpm);
+            break;
+        }
+
+        case CAN_PRIMARY_MESSAGE_FRAME_ID_INVERTERTELEMETRY:
+            ui_data->powertrain.dc_link_v = decoded.invertertelemetry.dc_link;
+            ui_data->powertrain.control_enable = decoded.invertertelemetry.control_enable ? 1U : 0U;
+            ui_data->powertrain.inverter_status[0] = (uint8_t)decoded.invertertelemetry.inverter1_status;
+            ui_data->powertrain.inverter_status[1] = (uint8_t)decoded.invertertelemetry.inverter2_status;
+            ui_data->powertrain.inverter_status[2] = (uint8_t)decoded.invertertelemetry.inverter3_status;
+            ui_data->powertrain.inverter_status[3] = (uint8_t)decoded.invertertelemetry.inverter4_status;
+            break;
+
+        case CAN_PRIMARY_MESSAGE_FRAME_ID_CONTROLMAPS:
+            prv_router_api_on_control_maps(&decoded.controlmaps);
+            break;
+
+        case CAN_PRIMARY_MESSAGE_FRAME_ID_BRAKEBIAS:
+            ui_data->pedals.bias = decoded.brakebias.measured * CAN_COMMUNICATIONS_ROUTER_SOC_PERCENT;
+            ui_data->pedals.bias_set = decoded.brakebias.target * CAN_COMMUNICATIONS_ROUTER_SOC_PERCENT;
+            break;
+
+        case CAN_PRIMARY_MESSAGE_FRAME_ID_PEDALSTHROTTLEVOLTAGES:
+            ui_data->pedals.apps_v[0] = decoded.pedalsthrottlevoltages.apps1;
+            ui_data->pedals.apps_v[1] = decoded.pedalsthrottlevoltages.apps2;
+            ui_data->pedals.apps_v[2] = decoded.pedalsthrottlevoltages.apps3;
+            ui_data->pedals.pressure_v = CAN_COMMUNICATIONS_ROUTER_CORNERS(decoded.pedalsthrottlevoltages, pressure_);
             break;
 
         case CAN_PRIMARY_MESSAGE_FRAME_ID_COOLINGMOTORTEMPERATURE:
             ui_data->cooling.motor = (struct UIDataCorners){
-                decoded.coolingmotortemperature.frontleft,
-                decoded.coolingmotortemperature.frontright,
-                decoded.coolingmotortemperature.rearleft,
-                decoded.coolingmotortemperature.rearright,
+                decoded.coolingmotortemperature.front_left,
+                decoded.coolingmotortemperature.front_right,
+                decoded.coolingmotortemperature.rear_left,
+                decoded.coolingmotortemperature.rear_right,
             };
             break;
 
         case CAN_PRIMARY_MESSAGE_FRAME_ID_COOLINGCIRCUITTEMPERATURE:
-            ui_data->cooling.radiator[0] = decoded.coolingcircuittemperature.radiatorleft;
-            ui_data->cooling.radiator[1] = decoded.coolingcircuittemperature.radiatorright;
+            ui_data->cooling.radiator[0] = decoded.coolingcircuittemperature.radiator_left;
+            ui_data->cooling.radiator[1] = decoded.coolingcircuittemperature.radiator_right;
             break;
 
         case CAN_PRIMARY_MESSAGE_FRAME_ID_COOLINGOUT:
             // 0..1 duty cycles, shown as percentages.
-            ui_data->cooling.pump_percent[0] = decoded.coolingout.pumpleft * CAN_COMMUNICATIONS_ROUTER_SOC_PERCENT;
-            ui_data->cooling.pump_percent[1] = decoded.coolingout.pumpright * CAN_COMMUNICATIONS_ROUTER_SOC_PERCENT;
-            ui_data->cooling.fan_percent[0] = decoded.coolingout.fanleft * CAN_COMMUNICATIONS_ROUTER_SOC_PERCENT;
-            ui_data->cooling.fan_percent[1] = decoded.coolingout.fanright * CAN_COMMUNICATIONS_ROUTER_SOC_PERCENT;
-            break;
-
-        case CAN_PRIMARY_MESSAGE_FRAME_ID_TYRETEMPERATUREFRONT:
-            ui_data->chassis.tyre_temp.fl = decoded.tyretemperaturefront.frontleft;
-            ui_data->chassis.tyre_temp.fr = decoded.tyretemperaturefront.frontright;
-            break;
-
-        case CAN_PRIMARY_MESSAGE_FRAME_ID_TYRETEMPERATUREREAR:
-            ui_data->chassis.tyre_temp.rl = decoded.tyretemperaturerear.rearleft;
-            ui_data->chassis.tyre_temp.rr = decoded.tyretemperaturerear.rearright;
+            ui_data->cooling.pump_percent[0] = decoded.coolingout.pump_left * CAN_COMMUNICATIONS_ROUTER_SOC_PERCENT;
+            ui_data->cooling.pump_percent[1] = decoded.coolingout.pump_right * CAN_COMMUNICATIONS_ROUTER_SOC_PERCENT;
+            ui_data->cooling.fan_percent[0] = decoded.coolingout.fan_left * CAN_COMMUNICATIONS_ROUTER_SOC_PERCENT;
+            ui_data->cooling.fan_percent[1] = decoded.coolingout.fan_right * CAN_COMMUNICATIONS_ROUTER_SOC_PERCENT;
             break;
 
         case CAN_PRIMARY_MESSAGE_FRAME_ID_DASSHUTDOWN:
-            ui_data->shutdown_v[SHUTDOWN_NODE_COCKPIT_MUSHROOM] = decoded.dasshutdown.mushroomcockpit;
+            ui_data->shutdown_v[SHUTDOWN_NODE_COCKPIT_MUSHROOM] = decoded.dasshutdown.mushroom_cockpit;
             ui_data->shutdown_v[SHUTDOWN_NODE_INERTIA] = decoded.dasshutdown.inertia;
-            ui_data->shutdown_v[SHUTDOWN_NODE_LEFT_MUSHROOM] = decoded.dasshutdown.mushroomleft;
-            ui_data->shutdown_v[SHUTDOWN_NODE_RIGHT_MUSHROOM] = decoded.dasshutdown.mushroomright;
+            ui_data->shutdown_v[SHUTDOWN_NODE_LEFT_MUSHROOM] = decoded.dasshutdown.mushroom_left;
+            ui_data->shutdown_v[SHUTDOWN_NODE_RIGHT_MUSHROOM] = decoded.dasshutdown.mushroom_right;
             break;
 
         case CAN_PRIMARY_MESSAGE_FRAME_ID_PIPOSHUTDOWN:
@@ -624,12 +666,12 @@ enum CanCommunicationReturnCode can_communications_router_api_receive_primary(co
             break;
 
         case CAN_PRIMARY_MESSAGE_FRAME_ID_BRAKESEBS:
-            ui_data->pedals.ebs_tank_bar[0] = decoded.brakesebs.pressuretank1;
-            ui_data->pedals.ebs_tank_bar[1] = decoded.brakesebs.pressuretank2;
-            ui_data->pedals.ebs_line_bar[0] = decoded.brakesebs.pressureline1;
-            ui_data->pedals.ebs_line_bar[1] = decoded.brakesebs.pressureline2;
-            ui_data->pedals.ebs_load_n[0] = decoded.brakesebs.loadline1;
-            ui_data->pedals.ebs_load_n[1] = decoded.brakesebs.loadline2;
+            ui_data->pedals.ebs_tank_bar[0] = decoded.brakesebs.pressure_tank1;
+            ui_data->pedals.ebs_tank_bar[1] = decoded.brakesebs.pressure_tank2;
+            ui_data->pedals.ebs_line_bar[0] = decoded.brakesebs.pressure_line1;
+            ui_data->pedals.ebs_line_bar[1] = decoded.brakesebs.pressure_line2;
+            ui_data->pedals.ebs_load_n[0] = decoded.brakesebs.load_line1;
+            ui_data->pedals.ebs_load_n[1] = decoded.brakesebs.load_line2;
             break;
 
         case CAN_PRIMARY_MESSAGE_FRAME_ID_LVACVOLTAGEINFO:
@@ -643,11 +685,35 @@ enum CanCommunicationReturnCode can_communications_router_api_receive_primary(co
             ui_data->lv.t_max = decoded.lvactemperatureinfo.max;
             break;
 
-        case CAN_PRIMARY_MESSAGE_FRAME_ID_POWERSUPPLY:
-            ui_data->lv.input_v = decoded.powersupply.voltage;
-            ui_data->lv.out_a = decoded.powersupply.current;
-            ui_data->lv.out_w = decoded.powersupply.power;
+        case CAN_PRIMARY_MESSAGE_FRAME_ID_PIPOPOWERSUPPLY:
+            ui_data->lv.input_v = decoded.pipopowersupply.voltage_in_lvac;
+            ui_data->lv.corvi_v = decoded.pipopowersupply.voltage_in_corvi;
+            ui_data->lv.out_a = decoded.pipopowersupply.current;
+            ui_data->lv.out_w = decoded.pipopowersupply.power;
             break;
+
+        case CAN_PRIMARY_MESSAGE_FRAME_ID_PIPOFUSES: {
+            // true = the fuse is fine (user, 2026-12-01).
+            const bool ok[UI_DATA_PIPO_LINE_COUNT] = {
+                [UI_DATA_PIPO_LINE_TELEMETRY] = decoded.pipofuses.fuse_tlm,
+                [UI_DATA_PIPO_LINE_POWERTRAIN] = decoded.pipofuses.fuse_powertrain,
+                [UI_DATA_PIPO_LINE_LIGHTS] = decoded.pipofuses.fuse_lights,
+                [UI_DATA_PIPO_LINE_DRIVER] = decoded.pipofuses.fuse_driver,
+                [UI_DATA_PIPO_LINE_SHUTDOWN] = decoded.pipofuses.fuse_shutdown,
+                [UI_DATA_PIPO_LINE_COOLING_LEFT] = decoded.pipofuses.fuse_cooling_left,
+                [UI_DATA_PIPO_LINE_COOLING_RIGHT] = decoded.pipofuses.fuse_cooling_right,
+                [UI_DATA_PIPO_LINE_VISION] = decoded.pipofuses.fuse_vision,
+                [UI_DATA_PIPO_LINE_PC_AS] = decoded.pipofuses.fuse_pc_as,
+                [UI_DATA_PIPO_LINE_STEERING] = decoded.pipofuses.fuse_steering,
+                [UI_DATA_PIPO_LINE_EBS] = decoded.pipofuses.fuse_ebs,
+            };
+            uint16_t blown = 0U;
+            for (uint8_t line = 0U; line < UI_DATA_PIPO_LINE_COUNT; line++) {
+                blown |= ok[line] ? 0U : (uint16_t)(1U << line);
+            }
+            ui_data->lv.fuse_blown = blown;
+            break;
+        }
 
         case CAN_PRIMARY_MESSAGE_FRAME_ID_LINECURRENTLOWPOWER:
             ui_data->lv.line_a[UI_DATA_PIPO_LINE_TELEMETRY] = decoded.linecurrentlowpower.tlm;
@@ -658,13 +724,13 @@ enum CanCommunicationReturnCode can_communications_router_api_receive_primary(co
             break;
 
         case CAN_PRIMARY_MESSAGE_FRAME_ID_LINECURRENTHIGHPOWER:
-            ui_data->lv.line_a[UI_DATA_PIPO_LINE_COOLING_LEFT] = decoded.linecurrenthighpower.coolingleft;
-            ui_data->lv.line_a[UI_DATA_PIPO_LINE_COOLING_RIGHT] = decoded.linecurrenthighpower.coolingright;
+            ui_data->lv.line_a[UI_DATA_PIPO_LINE_COOLING_LEFT] = decoded.linecurrenthighpower.cooling_left;
+            ui_data->lv.line_a[UI_DATA_PIPO_LINE_COOLING_RIGHT] = decoded.linecurrenthighpower.cooling_right;
             break;
 
         case CAN_PRIMARY_MESSAGE_FRAME_ID_LINECURRENTHIGHPOWERAS:
             ui_data->lv.line_a[UI_DATA_PIPO_LINE_VISION] = decoded.linecurrenthighpoweras.vision;
-            ui_data->lv.line_a[UI_DATA_PIPO_LINE_PC_AS] = decoded.linecurrenthighpoweras.pcas;
+            ui_data->lv.line_a[UI_DATA_PIPO_LINE_PC_AS] = decoded.linecurrenthighpoweras.pc_as;
             ui_data->lv.line_a[UI_DATA_PIPO_LINE_STEERING] = decoded.linecurrenthighpoweras.steering;
             ui_data->lv.line_a[UI_DATA_PIPO_LINE_EBS] = decoded.linecurrenthighpoweras.ebs;
             break;
@@ -687,87 +753,86 @@ enum CanCommunicationReturnCode can_communications_router_api_receive_primary(co
             break;
 
         case CAN_PRIMARY_MESSAGE_FRAME_ID_LVACFSM:
-            ui_data->boards[UI_DATA_BOARD_PORCHETTO].status = decoded.lvacfsm.status;
+            ui_data->boards[UI_DATA_BOARD_PORCHETTO].status = (uint8_t)decoded.lvacfsm.status;
             break;
 
         case CAN_PRIMARY_MESSAGE_FRAME_ID_PIPOFSM:
-            ui_data->boards[UI_DATA_BOARD_PIPO].status = decoded.pipofsm.status;
+            ui_data->boards[UI_DATA_BOARD_PIPO].status = (uint8_t)decoded.pipofsm.status;
             break;
 
         case CAN_PRIMARY_MESSAGE_FRAME_ID_STEERINGFSM:
-            ui_data->boards[UI_DATA_BOARD_STEERING].status = decoded.steeringfsm.status;
+            ui_data->boards[UI_DATA_BOARD_STEERING].status = (uint8_t)decoded.steeringfsm.status;
             break;
         case CAN_PRIMARY_MESSAGE_FRAME_ID_PEDALSFSM:
-            ui_data->boards[UI_DATA_BOARD_PEDALS].status = decoded.pedalsfsm.status;
+            ui_data->boards[UI_DATA_BOARD_PEDALS].status = (uint8_t)decoded.pedalsfsm.status;
             break;
         case CAN_PRIMARY_MESSAGE_FRAME_ID_DASFRONTFSM:
-            ui_data->boards[UI_DATA_BOARD_DAS_FRONT].status = decoded.dasfrontfsm.status;
+            ui_data->boards[UI_DATA_BOARD_DAS_FRONT].status = (uint8_t)decoded.dasfrontfsm.status;
             break;
         case CAN_PRIMARY_MESSAGE_FRAME_ID_DASREARFSM:
-            ui_data->boards[UI_DATA_BOARD_DAS_REAR].status = decoded.dasrearfsm.status;
+            ui_data->boards[UI_DATA_BOARD_DAS_REAR].status = (uint8_t)decoded.dasrearfsm.status;
             break;
         case CAN_PRIMARY_MESSAGE_FRAME_ID_TELEMETRYFSM:
-            ui_data->boards[UI_DATA_BOARD_TELEMETRY].status = decoded.telemetryfsm.status;
+            ui_data->boards[UI_DATA_BOARD_TELEMETRY].status = (uint8_t)decoded.telemetryfsm.status;
             break;
 
         case CAN_PRIMARY_MESSAGE_FRAME_ID_ECUVERSIONINFO:
-            prv_router_api_board_commit(UI_DATA_BOARD_ECU, decoded.ecuversioninfo.commithash);
+            prv_router_api_board_commit(UI_DATA_BOARD_ECU, decoded.ecuversioninfo.commit_hash);
             break;
         case CAN_PRIMARY_MESSAGE_FRAME_ID_ECULIBCANVERSION:
             prv_router_api_board_libcan(UI_DATA_BOARD_ECU, decoded.eculibcanversion.major, decoded.eculibcanversion.minor, decoded.eculibcanversion.patch);
             break;
         case CAN_PRIMARY_MESSAGE_FRAME_ID_TSACMAINBOARDVERSIONINFO:
-            prv_router_api_board_commit(UI_DATA_BOARD_TSAC, decoded.tsacmainboardversioninfo.commithash);
+            prv_router_api_board_commit(UI_DATA_BOARD_TSAC, decoded.tsacmainboardversioninfo.commit_hash);
             break;
         case CAN_PRIMARY_MESSAGE_FRAME_ID_TSACMAINBOARDLIBCANVERSION:
             prv_router_api_board_libcan(UI_DATA_BOARD_TSAC, decoded.tsacmainboardlibcanversion.major, decoded.tsacmainboardlibcanversion.minor, decoded.tsacmainboardlibcanversion.patch);
             break;
         case CAN_PRIMARY_MESSAGE_FRAME_ID_LVACVERSIONINFO:
-            prv_router_api_board_commit(UI_DATA_BOARD_PORCHETTO, decoded.lvacversioninfo.commithash);
+            prv_router_api_board_commit(UI_DATA_BOARD_PORCHETTO, decoded.lvacversioninfo.commit_hash);
             break;
         case CAN_PRIMARY_MESSAGE_FRAME_ID_LVACLIBCANVERSION:
             prv_router_api_board_libcan(UI_DATA_BOARD_PORCHETTO, decoded.lvaclibcanversion.major, decoded.lvaclibcanversion.minor, decoded.lvaclibcanversion.patch);
             break;
         case CAN_PRIMARY_MESSAGE_FRAME_ID_PIPOVERSIONINFO:
-            prv_router_api_board_commit(UI_DATA_BOARD_PIPO, decoded.pipoversioninfo.commithash);
+            prv_router_api_board_commit(UI_DATA_BOARD_PIPO, decoded.pipoversioninfo.commit_hash);
             break;
         case CAN_PRIMARY_MESSAGE_FRAME_ID_PIPOLIBCANVERSION:
             prv_router_api_board_libcan(UI_DATA_BOARD_PIPO, decoded.pipolibcanversion.major, decoded.pipolibcanversion.minor, decoded.pipolibcanversion.patch);
             break;
         case CAN_PRIMARY_MESSAGE_FRAME_ID_PEDALSVERSIONINFO:
-            prv_router_api_board_commit(UI_DATA_BOARD_PEDALS, decoded.pedalsversioninfo.commithash);
+            prv_router_api_board_commit(UI_DATA_BOARD_PEDALS, decoded.pedalsversioninfo.commit_hash);
             break;
         case CAN_PRIMARY_MESSAGE_FRAME_ID_PEDALSLIBCANVERSION:
             prv_router_api_board_libcan(UI_DATA_BOARD_PEDALS, decoded.pedalslibcanversion.major, decoded.pedalslibcanversion.minor, decoded.pedalslibcanversion.patch);
             break;
         case CAN_PRIMARY_MESSAGE_FRAME_ID_DASFRONTVERSIONINFO:
-            prv_router_api_board_commit(UI_DATA_BOARD_DAS_FRONT, decoded.dasfrontversioninfo.commithash);
+            prv_router_api_board_commit(UI_DATA_BOARD_DAS_FRONT, decoded.dasfrontversioninfo.commit_hash);
             break;
         case CAN_PRIMARY_MESSAGE_FRAME_ID_DASFRONTLIBCANVERSION:
             prv_router_api_board_libcan(UI_DATA_BOARD_DAS_FRONT, decoded.dasfrontlibcanversion.major, decoded.dasfrontlibcanversion.minor, decoded.dasfrontlibcanversion.patch);
             break;
         case CAN_PRIMARY_MESSAGE_FRAME_ID_DASREARVERSIONINFO:
-            prv_router_api_board_commit(UI_DATA_BOARD_DAS_REAR, decoded.dasrearversioninfo.commithash);
+            prv_router_api_board_commit(UI_DATA_BOARD_DAS_REAR, decoded.dasrearversioninfo.commit_hash);
             break;
         case CAN_PRIMARY_MESSAGE_FRAME_ID_DASREARLIBCANVERSION:
             prv_router_api_board_libcan(UI_DATA_BOARD_DAS_REAR, decoded.dasrearlibcanversion.major, decoded.dasrearlibcanversion.minor, decoded.dasrearlibcanversion.patch);
             break;
         case CAN_PRIMARY_MESSAGE_FRAME_ID_TELEMETRYVERSIONINFO:
-            prv_router_api_board_commit(UI_DATA_BOARD_TELEMETRY, decoded.telemetryversioninfo.commithash);
+            prv_router_api_board_commit(UI_DATA_BOARD_TELEMETRY, decoded.telemetryversioninfo.commit_hash);
             break;
         case CAN_PRIMARY_MESSAGE_FRAME_ID_TELEMETRYLIBCANVERSION:
             prv_router_api_board_libcan(UI_DATA_BOARD_TELEMETRY, decoded.telemetrylibcanversion.major, decoded.telemetrylibcanversion.minor, decoded.telemetrylibcanversion.patch);
             break;
         case CAN_PRIMARY_MESSAGE_FRAME_ID_STEERINGVERSIONINFO:
-            prv_router_api_board_commit(UI_DATA_BOARD_STEERING, decoded.steeringversioninfo.commithash);
+            prv_router_api_board_commit(UI_DATA_BOARD_STEERING, decoded.steeringversioninfo.commit_hash);
             break;
         case CAN_PRIMARY_MESSAGE_FRAME_ID_STEERINGLIBCANVERSION:
             prv_router_api_board_libcan(UI_DATA_BOARD_STEERING, decoded.steeringlibcanversion.major, decoded.steeringlibcanversion.minor, decoded.steeringlibcanversion.patch);
             break;
 
-            // TODO(libcan): inverters, motor speed (push into rpm_window), delivered torque (push into torque_window), tyre pressure, disc
-            // temperature, cooling tanks, brake bias (measured + commanded), pedal voltages, GPS, AS computer,
-            // mission, EBS state, fuses, charger, unread shutdown nodes (A-arms, inverter interlocks), suspension
+            // TODO(libcan): tyre temperature and pressure, disc temperature, cooling tanks, GPS, AS computer,
+            // EBS state, LV charge current, unread shutdown nodes (A-arms, inverter interlocks), suspension
             // per corner, LV reason (can-placeholders.h).
 
         default:

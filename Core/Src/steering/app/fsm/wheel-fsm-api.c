@@ -40,7 +40,7 @@ EAGLETRT_STATIC bool prv_wheel_fsm_api_follow_flash(void) {
  * \note The logic does:
  *    - first step: POST, ERROR if it fails, else start the boot logo time
  *    - then: FLASH if another board is being flashed
- *    - IDLE once the boot logo time is over (TODO(#11): and the ECU reported a mission, D13/D20)
+ *    - IDLE once the boot logo time is over and the ECU has reported its mission (D13, D57)
  *
  * \param data The WheelFsmConfig of the handler.
  */
@@ -56,7 +56,7 @@ EAGLETRT_STATIC void prv_wheel_fsm_api_do_init(void *data) {
     if (prv_wheel_fsm_api_follow_flash()) {
         return;
     }
-    if (timeout_api_has_expired(wheel_fsm_handler.boot_logo)) {
+    if (timeout_api_has_expired(wheel_fsm_handler.boot_logo) && config->mission_known()) {
         EAGLETRT_API_UNUSED(wheel_fsm_api_request(WHEEL_FSM_STATE_IDLE));
     }
 }
@@ -243,7 +243,7 @@ EAGLETRT_STATIC const char *const prv_wheel_fsm_api_state_names[WHEEL_FSM_STATE_
 };
 
 enum WheelFsmReturnCode wheel_fsm_api_init(const struct WheelFsmConfig *config) {
-    if (config == NULL || config->post == NULL || config->enter_flash == NULL || config->leave_flash == NULL) {
+    if (config == NULL || config->post == NULL || config->enter_flash == NULL || config->leave_flash == NULL || config->mission_known == NULL) {
         return WHEEL_FSM_RC_NULL_POINTER;
     }
 
@@ -278,22 +278,25 @@ const char *wheel_fsm_api_get_state_name(enum WheelFsmState state) {
     return (state < WHEEL_FSM_STATE_COUNT) ? prv_wheel_fsm_api_state_names[state] : "?";
 }
 
-enum CanPrimarySteeringwheelfsmStatus wheel_fsm_api_get_can_status(enum WheelFsmState state) {
-    // TODO(libcan): the menu, debug, calibration and screen-saver modes report IDLE until libcan has them (D16).
+enum CanPrimarySteeringWheelStatus wheel_fsm_api_get_can_status(enum WheelFsmState state) {
     switch (state) {
         case WHEEL_FSM_STATE_INIT:
-            return CAN_PRIMARY_STEERINGWHEELFSM_STATUS_INIT;
-        case WHEEL_FSM_STATE_FLASH:
-            return CAN_PRIMARY_STEERINGWHEELFSM_STATUS_FLASH;
-        case WHEEL_FSM_STATE_ERROR:
-            return CAN_PRIMARY_STEERINGWHEELFSM_STATUS_ERROR;
+            return CAN_PRIMARY_STEERING_WHEEL_STATUS_INIT;
         case WHEEL_FSM_STATE_IDLE:
+            return CAN_PRIMARY_STEERING_WHEEL_STATUS_IDLE;
         case WHEEL_FSM_STATE_MENU:
+            return CAN_PRIMARY_STEERING_WHEEL_STATUS_MENU;
         case WHEEL_FSM_STATE_DEBUG:
+            return CAN_PRIMARY_STEERING_WHEEL_STATUS_DEBUG;
         case WHEEL_FSM_STATE_CALIBRATION:
+            return CAN_PRIMARY_STEERING_WHEEL_STATUS_CALIBRATION;
         case WHEEL_FSM_STATE_SCREEN_SAVER:
+            return CAN_PRIMARY_STEERING_WHEEL_STATUS_SCREEN_SAVER;
+        case WHEEL_FSM_STATE_FLASH:
+            return CAN_PRIMARY_STEERING_WHEEL_STATUS_FLASH;
+        case WHEEL_FSM_STATE_ERROR:
         case WHEEL_FSM_STATE_COUNT:
         default:
-            return CAN_PRIMARY_STEERINGWHEELFSM_STATUS_IDLE;
+            return CAN_PRIMARY_STEERING_WHEEL_STATUS_FATAL;
     }
 }

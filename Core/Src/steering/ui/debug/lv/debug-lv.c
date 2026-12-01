@@ -56,7 +56,7 @@ EAGLETRT_STATIC void prv_debug_lv_sync(struct DebugHandler *handler, const struc
 
     const bool supply_stale = debug_api_stale(ui, UI_DATA_SOURCE_PIPO_SUPPLY);
     debug_api_number(handler, DEBUG_LV_POWER, supply_stale, ui->lv.out_w, 0U, " W");
-    debug_api_number(handler, DEBUG_LV_CHARGE, debug_api_stale(ui, UI_DATA_SOURCE_PIPO_CHARGER), ui->lv.charge_a, 1U, " A");
+    debug_api_number(handler, DEBUG_LV_CHARGE, debug_api_stale(ui, UI_DATA_SOURCE_LV_CHARGE), ui->lv.charge_a, 1U, " A");
     debug_api_number(handler, DEBUG_LV_OUT, supply_stale, ui->lv.out_a, 1U, " A");
     debug_api_number(handler, DEBUG_LV_T_MAX, debug_api_stale(ui, UI_DATA_SOURCE_LV_TEMP), ui->lv.t_max, 0U, "°C");
     debug_api_number(handler, DEBUG_LV_INPUT, supply_stale, ui->lv.input_v, 1U, " V");

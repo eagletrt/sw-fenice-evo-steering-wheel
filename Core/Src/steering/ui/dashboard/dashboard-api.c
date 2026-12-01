@@ -19,9 +19,11 @@
 #include "box-api.h"
 #include "eagletrt-api.h"
 #include "label-api.h"
+#include "can-primary.h"
 #include "raster-fonts.h"
 
 #include <inttypes.h>
+#include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
@@ -41,7 +43,13 @@ struct DashboardFieldLayout {
 #define DASHBOARD_LABEL(x, y, w, h, size, offset, text) { { x, y, w, h }, size, offset, DASHBOARD_COLOR_CELL, DASHBOARD_COLOR_LABEL, text }
 #define DASHBOARD_VALUE(x, y, w, h, size, offset) { { x, y, w, h }, size, offset, DASHBOARD_COLOR_CELL, DASHBOARD_COLOR_VALUE, DASHBOARD_NO_VALUE }
 #define DASHBOARD_FILL(x, y, w, h, argb) { { x, y, w, h }, 0U, 0, argb, 0U, NULL }
-#define DASHBOARD_SECTOR(i) DASHBOARD_FILL(578U + (27U * (i)), 81U, 25U, 8U, DASHBOARD_COLOR_SECTOR)
+#define DASHBOARD_SECTOR_X (578U) /*!< Left end of the microsector bars */
+#define DASHBOARD_SECTOR_Y (81U)
+#define DASHBOARD_SECTOR_SPAN (214U) /*!< Width they share */
+#define DASHBOARD_SECTOR_H (8U)
+#define DASHBOARD_SECTOR_GAP (2U)
+#define DASHBOARD_SECTOR_HIDDEN_X (570U) /*!< A bar not in use: 1 px in the strip's colour, in its left margin */
+#define DASHBOARD_SECTOR_HIDDEN DASHBOARD_FILL(DASHBOARD_SECTOR_HIDDEN_X, DASHBOARD_SECTOR_Y, 1U, DASHBOARD_SECTOR_H, DASHBOARD_COLOR_CELL)
 
 // clang-format off
 EAGLETRT_STATIC const struct DashboardFieldLayout prv_dashboard_api_layout[DASHBOARD_FIELD_COUNT] = {
@@ -54,14 +62,22 @@ EAGLETRT_STATIC const struct DashboardFieldLayout prv_dashboard_api_layout[DASHB
     [DASHBOARD_FIELD_LAP_LABEL]        = DASHBOARD_LABEL(569,   1, 230,  26, 20,  6, "LAP --"),
     [DASHBOARD_FIELD_LAP_DELTA]        = DASHBOARD_VALUE(569,  27, 230,  53, 40,  0),
     [DASHBOARD_FIELD_LAP_STRIP]        = DASHBOARD_FILL(569,  80, 230,  15, DASHBOARD_COLOR_CELL),
-    [DASHBOARD_FIELD_MICROSECTOR_1]    = DASHBOARD_SECTOR(0),
-    [DASHBOARD_FIELD_MICROSECTOR_2]    = DASHBOARD_SECTOR(1),
-    [DASHBOARD_FIELD_MICROSECTOR_3]    = DASHBOARD_SECTOR(2),
-    [DASHBOARD_FIELD_MICROSECTOR_4]    = DASHBOARD_SECTOR(3),
-    [DASHBOARD_FIELD_MICROSECTOR_5]    = DASHBOARD_SECTOR(4),
-    [DASHBOARD_FIELD_MICROSECTOR_6]    = DASHBOARD_SECTOR(5),
-    [DASHBOARD_FIELD_MICROSECTOR_7]    = DASHBOARD_SECTOR(6),
-    [DASHBOARD_FIELD_MICROSECTOR_8]    = DASHBOARD_SECTOR(7),
+    [DASHBOARD_FIELD_MICROSECTOR_FIRST + 0U] = DASHBOARD_SECTOR_HIDDEN,
+    [DASHBOARD_FIELD_MICROSECTOR_FIRST + 1U] = DASHBOARD_SECTOR_HIDDEN,
+    [DASHBOARD_FIELD_MICROSECTOR_FIRST + 2U] = DASHBOARD_SECTOR_HIDDEN,
+    [DASHBOARD_FIELD_MICROSECTOR_FIRST + 3U] = DASHBOARD_SECTOR_HIDDEN,
+    [DASHBOARD_FIELD_MICROSECTOR_FIRST + 4U] = DASHBOARD_SECTOR_HIDDEN,
+    [DASHBOARD_FIELD_MICROSECTOR_FIRST + 5U] = DASHBOARD_SECTOR_HIDDEN,
+    [DASHBOARD_FIELD_MICROSECTOR_FIRST + 6U] = DASHBOARD_SECTOR_HIDDEN,
+    [DASHBOARD_FIELD_MICROSECTOR_FIRST + 7U] = DASHBOARD_SECTOR_HIDDEN,
+    [DASHBOARD_FIELD_MICROSECTOR_FIRST + 8U] = DASHBOARD_SECTOR_HIDDEN,
+    [DASHBOARD_FIELD_MICROSECTOR_FIRST + 9U] = DASHBOARD_SECTOR_HIDDEN,
+    [DASHBOARD_FIELD_MICROSECTOR_FIRST + 10U] = DASHBOARD_SECTOR_HIDDEN,
+    [DASHBOARD_FIELD_MICROSECTOR_FIRST + 11U] = DASHBOARD_SECTOR_HIDDEN,
+    [DASHBOARD_FIELD_MICROSECTOR_FIRST + 12U] = DASHBOARD_SECTOR_HIDDEN,
+    [DASHBOARD_FIELD_MICROSECTOR_FIRST + 13U] = DASHBOARD_SECTOR_HIDDEN,
+    [DASHBOARD_FIELD_MICROSECTOR_FIRST + 14U] = DASHBOARD_SECTOR_HIDDEN,
+    [DASHBOARD_FIELD_MICROSECTOR_FIRST + 15U] = DASHBOARD_SECTOR_HIDDEN,
 
     [DASHBOARD_FIELD_HV_LABEL]         = DASHBOARD_LABEL(  1,  97, 230,  35, 20,  7, "HV"),
     [DASHBOARD_FIELD_HV_SOC]           = DASHBOARD_VALUE(  1, 132, 230,  72, 56,  0),
@@ -167,40 +183,29 @@ EAGLETRT_STATIC void prv_dashboard_api_percent(struct DashboardHandler *handler,
 }
 
 /*!
- * \brief Name and colour of a vehicle state (Figma: DRIVE green, ERROR red).
+ * \brief Colour of a UIDataLevel.
  */
-EAGLETRT_STATIC const char *prv_dashboard_api_state(uint8_t state, uint32_t *argb) {
-    *argb = DASHBOARD_COLOR_VALUE;
-    switch ((enum UIDataVehicleState)state) {
-        case UI_DATA_VEHICLE_STATE_IDLE:
-            return "IDLE";
-        case UI_DATA_VEHICLE_STATE_PRECHARGE:
-            *argb = DASHBOARD_COLOR_WARNING;
-            return "PRECHARGE";
-        case UI_DATA_VEHICLE_STATE_DISCHARGE:
-            *argb = DASHBOARD_COLOR_WARNING;
-            return "DISCHARGE";
-        case UI_DATA_VEHICLE_STATE_TSON:
-            *argb = DASHBOARD_COLOR_WARNING;
-            return "TSON";
-        case UI_DATA_VEHICLE_STATE_DRIVE:
-            *argb = DASHBOARD_COLOR_ALL_OK;
-            return "DRIVE";
-        case UI_DATA_VEHICLE_STATE_AUTONOMOUS:
-            return "AUTONOMOUS";
-        case UI_DATA_VEHICLE_STATE_FLASH:
-            return "FLASH";
-        case UI_DATA_VEHICLE_STATE_ERROR:
-            *argb = DASHBOARD_COLOR_ERROR;
-            return "ERROR";
-        case UI_DATA_VEHICLE_STATE_COUNT:
+EAGLETRT_STATIC uint32_t prv_dashboard_api_level_color(enum UIDataLevel level) {
+    switch (level) {
+        case UI_DATA_LEVEL_MUTED:
+            return DASHBOARD_COLOR_LABEL;
+        case UI_DATA_LEVEL_OK:
+            return DASHBOARD_COLOR_ALL_OK;
+        case UI_DATA_LEVEL_WARNING:
+            return DASHBOARD_COLOR_WARNING;
+        case UI_DATA_LEVEL_ERROR:
+            return DASHBOARD_COLOR_ERROR;
+        case UI_DATA_LEVEL_AS:
+            return DASHBOARD_COLOR_PTT;
+        case UI_DATA_LEVEL_NEUTRAL:
         default:
-            return "----";
+            return DASHBOARD_COLOR_VALUE;
     }
 }
 
 /*!
- * \brief Lap number and delta to the best lap: green faster, red slower.
+ * \brief Lap number and delta to the best lap: green faster, red slower; for 2 s after a
+ *     lap ends, the time of that lap instead of the delta (white).
  */
 EAGLETRT_STATIC void prv_dashboard_api_lap(struct DashboardHandler *handler, const struct UIData *ui_data, bool stale) {
     if (stale) {
@@ -210,6 +215,14 @@ EAGLETRT_STATIC void prv_dashboard_api_lap(struct DashboardHandler *handler, con
         return;
     }
     constexpr int32_t ms_per_second = 1000;
+    prv_dashboard_api_format_field(handler, DASHBOARD_FIELD_LAP_LABEL, "LAP %" PRIu8, ui_data->lap_current);
+    if (ui_data->last_lap_shown != 0U) {
+        constexpr uint32_t ms_per_minute = 60000U;
+        const uint32_t lap = ui_data->last_lap_ms;
+        prv_dashboard_api_format_field(handler, DASHBOARD_FIELD_LAP_DELTA, "%" PRIu32 ":%02" PRIu32 ".%03" PRIu32, lap / ms_per_minute, (lap % ms_per_minute) / 1000U, lap % 1000U);
+        prv_dashboard_api_set_colors(handler, DASHBOARD_FIELD_LAP_DELTA, DASHBOARD_COLOR_CELL, DASHBOARD_COLOR_VALUE);
+        return;
+    }
     const int32_t delta = ui_data->lap_delta_ms;
     const int32_t magnitude = (delta < 0) ? -delta : delta;
     const char *sign = (delta < 0) ? "-" : ((delta > 0) ? "+" : "");
@@ -217,7 +230,6 @@ EAGLETRT_STATIC void prv_dashboard_api_lap(struct DashboardHandler *handler, con
     if (delta != 0) {
         argb = (delta < 0) ? DASHBOARD_COLOR_ALL_OK : DASHBOARD_COLOR_ERROR;
     }
-    prv_dashboard_api_format_field(handler, DASHBOARD_FIELD_LAP_LABEL, "LAP %" PRIu8, ui_data->lap_current);
     prv_dashboard_api_format_field(handler, DASHBOARD_FIELD_LAP_DELTA, "%s%" PRId32 ".%03" PRId32, sign, magnitude / ms_per_second, magnitude % ms_per_second);
     prv_dashboard_api_set_colors(handler, DASHBOARD_FIELD_LAP_DELTA, DASHBOARD_COLOR_CELL, argb);
 }
@@ -257,6 +269,45 @@ EAGLETRT_STATIC bool prv_dashboard_api_place_bar(struct Box *bar, uint16_t x, ui
     bar->rect.width = width;
     bar->color.argb = argb;
     return true;
+}
+
+/*!
+ * \brief Microsector bars: SectorInfo.count of them share the strip, coloured by status; none while the lap data is stale.
+ */
+EAGLETRT_STATIC void prv_dashboard_api_sectors(struct DashboardHandler *handler, const struct UIData *ui_data, bool stale) {
+    static const uint32_t colors[] = {
+        [CAN_PRIMARY_SECTOR_STATUS_INVALID] = DASHBOARD_COLOR_SECTOR,
+        [CAN_PRIMARY_SECTOR_STATUS_SLOW] = DASHBOARD_COLOR_WARNING,
+        [CAN_PRIMARY_SECTOR_STATUS_FAST] = DASHBOARD_COLOR_ALL_OK,
+        [CAN_PRIMARY_SECTOR_STATUS_BEST] = DASHBOARD_COLOR_SECTOR_BEST,
+    };
+    const uint8_t count = stale ? 0U : (uint8_t)EAGLETRT_API_MIN(ui_data->sector_count, UI_DATA_SECTOR_MAX);
+    const uint16_t width = (count == 0U) ? 0U : (uint16_t)((DASHBOARD_SECTOR_SPAN - (DASHBOARD_SECTOR_GAP * (count - 1U))) / count);
+    bool moved = false;
+    for (uint8_t i = 0U; i < UI_DATA_SECTOR_MAX; i++) {
+        struct Box *bar = &handler->boxes[DASHBOARD_FIELD_MICROSECTOR_FIRST + i];
+        uint16_t x = DASHBOARD_SECTOR_HIDDEN_X;
+        uint16_t w = 1U;
+        uint32_t argb = DASHBOARD_COLOR_CELL;
+        if (i < count) {
+            const uint8_t status = ui_data->sector_status[i];
+            x = (uint16_t)(DASHBOARD_SECTOR_X + (i * (width + DASHBOARD_SECTOR_GAP)));
+            w = width;
+            argb = (status < (sizeof(colors) / sizeof(colors[0]))) ? colors[status] : DASHBOARD_COLOR_SECTOR;
+        }
+        const bool resized = bar->rect.x != x || bar->rect.width != w;
+        if (prv_dashboard_api_place_bar(bar, x, w, argb)) {
+            bar->updated = true;
+            moved = moved || resized;
+        }
+    }
+    if (moved) {
+        // A bar that moved or went away leaves its old pixels: redraw the strip, then every bar on top.
+        handler->boxes[DASHBOARD_FIELD_LAP_STRIP].updated = true;
+        for (uint8_t i = 0U; i < UI_DATA_SECTOR_MAX; i++) {
+            handler->boxes[DASHBOARD_FIELD_MICROSECTOR_FIRST + i].updated = true;
+        }
+    }
 }
 
 /*!
@@ -318,7 +369,7 @@ enum DashboardReturnCode dashboard_api_sync(struct DashboardHandler *handler, co
     if (handler == NULL || ui_data == NULL) {
         return DASHBOARD_RC_NULL_POINTER;
     }
-    const uint16_t stale = ui_data->stale;
+    const uint64_t stale = ui_data->stale;
 #define DASHBOARD_STALE(source) ((stale & UI_DATA_STALE_BIT(source)) != 0U)
 
     const uint32_t mission_background = (ui_data->ptt != 0U) ? DASHBOARD_COLOR_PTT : DASHBOARD_COLOR_CELL;
@@ -326,11 +377,12 @@ enum DashboardReturnCode dashboard_api_sync(struct DashboardHandler *handler, co
     prv_dashboard_api_set_colors(handler, DASHBOARD_FIELD_MISSION, mission_background, DASHBOARD_COLOR_VALUE);
     prv_dashboard_api_set_colors(handler, DASHBOARD_FIELD_MISSION_LABEL, mission_background, DASHBOARD_COLOR_LABEL);
 
-    uint32_t state_argb = DASHBOARD_COLOR_VALUE;
-    prv_dashboard_api_format_field(handler, DASHBOARD_FIELD_STATE, "%s", prv_dashboard_api_state(ui_data->vehicle_state, &state_argb));
-    prv_dashboard_api_set_colors(handler, DASHBOARD_FIELD_STATE, DASHBOARD_COLOR_CELL, state_argb);
+    enum UIDataLevel state_level = UI_DATA_LEVEL_NEUTRAL;
+    prv_dashboard_api_format_field(handler, DASHBOARD_FIELD_STATE, "%s", ui_data_api_ecu_state_name(ui_data->ecu_state, &state_level));
+    prv_dashboard_api_set_colors(handler, DASHBOARD_FIELD_STATE, DASHBOARD_COLOR_CELL, prv_dashboard_api_level_color(state_level));
 
     prv_dashboard_api_lap(handler, ui_data, DASHBOARD_STALE(UI_DATA_SOURCE_LAP));
+    prv_dashboard_api_sectors(handler, ui_data, DASHBOARD_STALE(UI_DATA_SOURCE_LAP));
 
     prv_dashboard_api_percent(handler, DASHBOARD_FIELD_HV_SOC, DASHBOARD_STALE(UI_DATA_SOURCE_HV_SOC), ui_data->soc);
     uint32_t soc_argb = DASHBOARD_COLOR_VALUE;
@@ -353,13 +405,22 @@ enum DashboardReturnCode dashboard_api_sync(struct DashboardHandler *handler, co
     const int16_t motor = EAGLETRT_API_MAX(EAGLETRT_API_MAX(ui_data->motor_fl_temp, ui_data->motor_fr_temp), EAGLETRT_API_MAX(ui_data->motor_rl_temp, ui_data->motor_rr_temp));
     prv_dashboard_api_temperature(handler, DASHBOARD_FIELD_MOTOR, DASHBOARD_STALE(UI_DATA_SOURCE_MOTOR), motor, DASHBOARD_THRESHOLD_MOTOR_TEMPERATURE_CELSIUS_WARNING, DASHBOARD_THRESHOLD_MOTOR_TEMPERATURE_CELSIUS_ERROR);
     prv_dashboard_api_temperature(handler, DASHBOARD_FIELD_INVERTER, DASHBOARD_STALE(UI_DATA_SOURCE_INVERTER), ui_data->inverter_temp, DASHBOARD_THRESHOLD_INVERTER_TEMPERATURE_CELSIUS_WARNING, DASHBOARD_THRESHOLD_INVERTER_TEMPERATURE_CELSIUS_ERROR);
+    prv_dashboard_api_percent(handler, DASHBOARD_FIELD_BRAKE_BIAS, DASHBOARD_STALE(UI_DATA_SOURCE_BRAKE_BIAS), (uint8_t)EAGLETRT_API_CLAMP(lroundf(ui_data->pedals.bias), 0L, 100L));
 
-    // TODO(#10, D58): the maps the ECU reports, not the wheel's own parameters.
-    prv_dashboard_api_format_field(handler, DASHBOARD_FIELD_POWER, "%" PRIu8, ui_data->power);
-    prv_dashboard_api_format_field(handler, DASHBOARD_FIELD_REGEN, "%" PRIu8, ui_data->regen);
-    prv_dashboard_api_format_field(handler, DASHBOARD_FIELD_TORQUE, "%" PRIu8, ui_data->torque);
-    prv_dashboard_api_format_field(handler, DASHBOARD_FIELD_SLIP, "%s", (ui_data->slip_on != 0U) ? "ON" : "OFF");
-    prv_dashboard_api_set_colors(handler, DASHBOARD_FIELD_SLIP, DASHBOARD_COLOR_CELL, (ui_data->slip_on != 0U) ? DASHBOARD_COLOR_ALL_OK : DASHBOARD_COLOR_VALUE);
+    // The maps the ECU applies (D58), not the wheel's own parameters.
+    const bool maps_stale = DASHBOARD_STALE(UI_DATA_SOURCE_CONTROL_MAPS);
+    if (maps_stale) {
+        prv_dashboard_api_format_field(handler, DASHBOARD_FIELD_POWER, "%s", DASHBOARD_NO_VALUE);
+        prv_dashboard_api_format_field(handler, DASHBOARD_FIELD_REGEN, "%s", DASHBOARD_NO_VALUE);
+        prv_dashboard_api_format_field(handler, DASHBOARD_FIELD_TORQUE, "%s", DASHBOARD_NO_VALUE);
+        prv_dashboard_api_format_field(handler, DASHBOARD_FIELD_SLIP, "%s", DASHBOARD_NO_VALUE);
+    } else {
+        prv_dashboard_api_format_field(handler, DASHBOARD_FIELD_POWER, "%" PRIu8, ui_data->power);
+        prv_dashboard_api_format_field(handler, DASHBOARD_FIELD_REGEN, "%" PRIu8, ui_data->regen);
+        prv_dashboard_api_format_field(handler, DASHBOARD_FIELD_TORQUE, "%" PRIu8, ui_data->torque);
+        prv_dashboard_api_format_field(handler, DASHBOARD_FIELD_SLIP, "%s", (ui_data->slip_on != 0U) ? "ON" : "OFF");
+    }
+    prv_dashboard_api_set_colors(handler, DASHBOARD_FIELD_SLIP, DASHBOARD_COLOR_CELL, (!maps_stale && ui_data->slip_on != 0U) ? DASHBOARD_COLOR_ALL_OK : DASHBOARD_COLOR_VALUE);
 
     prv_dashboard_api_pedals(handler, ui_data, DASHBOARD_STALE(UI_DATA_SOURCE_BRAKE), DASHBOARD_STALE(UI_DATA_SOURCE_THROTTLE));
 #undef DASHBOARD_STALE

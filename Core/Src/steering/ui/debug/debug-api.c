@@ -29,6 +29,7 @@
 #define DEBUG_CAPTION_SIZE (16U)     /*!< Cell captions, panel titles */
 #define DEBUG_SUBLABEL_SIZE (12U)    /*!< FL / FR / RL / RR */
 #define DEBUG_CELL_CAPTION_H (36U)   /*!< Caption part of a cell (Figma: caption at y 12, value at y 39) */
+#define DEBUG_CELL_SUB_H (26U)       /*!< Small line under a CELL_SUB value */
 #define DEBUG_ROW_STATUS_W (130U)    /*!< Status part of a STATUS_ROW */
 #define DEBUG_ROW_STATUS_H (26U)     /*!< Status line height, the voltage below it */
 #define DEBUG_LINE_VALUE_W (110U)    /*!< Value part of a LINE */
@@ -189,6 +190,15 @@ EAGLETRT_STATIC enum DebugReturnCode prv_debug_api_element(struct DebugHandler *
             const struct DebugText value = DEBUG_CENTER(r.width, 3, element->value_size, DEBUG_COLOR_VALUE, "");
             rc = prv_debug_api_box(handler, DEBUG_RECT(r.x, r.y, r.width, DEBUG_CELL_CAPTION_H), DEBUG_COLOR_CELL, &caption, DEBUG_NO_SLOT);
             return (rc == DEBUG_RC_OK) ? prv_debug_api_box(handler, DEBUG_RECT(r.x, r.y + DEBUG_CELL_CAPTION_H, r.width, r.height - DEBUG_CELL_CAPTION_H), DEBUG_COLOR_CELL, &value, element->slot) : rc;
+        }
+        case DEBUG_ELEMENT_CELL_SUB: {
+            const struct DebugText caption = DEBUG_CENTER(r.width, 12, DEBUG_CAPTION_SIZE, DEBUG_COLOR_LABEL, element->caption);
+            const struct DebugText value = DEBUG_CENTER(r.width, 3, element->value_size, DEBUG_COLOR_VALUE, "");
+            const struct DebugText line = DEBUG_CENTER(r.width, 2, 14U, DEBUG_COLOR_LABEL, "");
+            const uint16_t value_h = (uint16_t)(r.height - DEBUG_CELL_CAPTION_H - DEBUG_CELL_SUB_H);
+            rc = prv_debug_api_box(handler, DEBUG_RECT(r.x, r.y, r.width, DEBUG_CELL_CAPTION_H), DEBUG_COLOR_CELL, &caption, DEBUG_NO_SLOT);
+            rc = (rc == DEBUG_RC_OK) ? prv_debug_api_box(handler, DEBUG_RECT(r.x, r.y + DEBUG_CELL_CAPTION_H, r.width, value_h), DEBUG_COLOR_CELL, &value, element->slot) : rc;
+            return (rc == DEBUG_RC_OK) ? prv_debug_api_box(handler, DEBUG_RECT(r.x, r.y + DEBUG_CELL_CAPTION_H + value_h, r.width, DEBUG_CELL_SUB_H), DEBUG_COLOR_CELL, &line, (uint8_t)(element->slot + 1U)) : rc;
         }
         case DEBUG_ELEMENT_QUAD:
             return prv_debug_api_quad(handler, element);

@@ -62,6 +62,18 @@ uint8_t parameters_api_get(enum InputsSharedParameterID parameter_id);
 enum ParametersReturnCode parameters_api_set(enum InputsSharedParameterID parameter_id, uint8_t value);
 
 /*!
+ * \brief Take a value from the car without reacting to it (no on-change call:
+ *     nothing is sent and no popup shows), e.g. the ECU's control maps at start.
+ *
+ * \param parameter_id The parameter to set.
+ * \param value The value (will be clamped).
+ *
+ * \retval PARAMETERS_RC_OK on success.
+ * \retval PARAMETERS_RC_ERROR if \p parameter_id is invalid.
+ */
+enum ParametersReturnCode parameters_api_adopt(enum InputsSharedParameterID parameter_id, uint8_t value);
+
+/*!
  * \brief Whether a parameter's transitions should reach the UI.
  *
  * \details Shared parameters are forwarded to the popup by the on-change

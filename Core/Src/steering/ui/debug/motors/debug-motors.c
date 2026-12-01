@@ -57,8 +57,9 @@ EAGLETRT_STATIC void prv_debug_motors_sync(struct DebugHandler *handler, const s
     debug_api_corners(handler, DEBUG_MOTORS_MOTOR_TEMP, debug_api_stale(ui, UI_DATA_SOURCE_MOTOR), &ui->powertrain.motor_temp, 0U, "°C");
     debug_api_corners(handler, DEBUG_MOTORS_TYRE_PRESSURE, debug_api_stale(ui, UI_DATA_SOURCE_TYRE_PRESSURE), &ui->chassis.tyre_pressure_bar, 2U, " bar");
 
-    const bool front_stale = debug_api_stale(ui, UI_DATA_SOURCE_TYRE_FRONT);
-    const bool rear_stale = debug_api_stale(ui, UI_DATA_SOURCE_TYRE_REAR);
+    // TODO(libcan): TyreTemperatureFront/Rear left libcan 20.
+    const bool front_stale = debug_api_stale(ui, UI_DATA_SOURCE_TYRE_TEMP);
+    const bool rear_stale = front_stale;
     prv_debug_motors_tyre(handler, DEBUG_MOTORS_TYRE_TEMP, front_stale, ui->chassis.tyre_temp.fl);
     prv_debug_motors_tyre(handler, DEBUG_MOTORS_TYRE_TEMP + 1U, front_stale, ui->chassis.tyre_temp.fr);
     prv_debug_motors_tyre(handler, DEBUG_MOTORS_TYRE_TEMP + 2U, rear_stale, ui->chassis.tyre_temp.rl);

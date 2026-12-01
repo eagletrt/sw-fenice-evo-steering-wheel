@@ -49,8 +49,9 @@ static bool prv_overlap(struct BoxRectangle a, struct BoxRectangle b) {
 /* Every source fresh, every value plausible. */
 static void prv_fill(void) {
     memset(&ui, 0, sizeof(ui));
-    ui.vehicle_state = UI_DATA_VEHICLE_STATE_IDLE;
-    ui.ecu_status = CAN_PRIMARY_ECUFSM_VEHICLESTATUS_IDLE;
+    ui.ecu_state = CAN_PRIMARY_KRAKEN_STATUS_IDLE;
+    ui.as_status = CAN_PRIMARY_AS_STATUS_AS_OFF;
+    ui.mission_known = 1U;
     ui.soc = 69U;
     ui.lv_soc = 87U;
     ui.hv = (struct UIDataHv){ .cell_t_max = 38.0F, .cell_t_min = 31.0F, .cell_v_max = 4.12F, .cell_v_min = 4.05F, .pack_v = 512.0F, .ts_v = 509.0F, .current_a = 12.4F, .power_kw = 6.3F, .airp_closed = 0U, .airn_closed = 0U, .plausible = 1U, .tsal_green_v = 5.0F, .imd_fault = 1U, .ams_fault = 1U };
@@ -69,7 +70,7 @@ static void prv_fill(void) {
 
 void setUp(void) {
     memset(&ui, 0, sizeof(ui));
-    ui.vehicle_state = UI_DATA_VEHICLE_STATE_COUNT;
+    ui.ecu_state = UI_DATA_ECU_UNKNOWN;
     ui.stale = UI_DATA_STALE_ALL;
     TEST_ASSERT_EQUAL(DEBUG_RC_OK, debug_api_init(&debug, debug_tabs));
 }
@@ -174,7 +175,7 @@ void test_debug_hv_rules(void) {
     TEST_ASSERT_EQUAL_STRING("ON/ON", prv_value(10U));
     TEST_ASSERT_EQUAL_HEX32(DEBUG_COLOR_OK, prv_color(10U));
     ui.hv.airp_mec_v = UI_DATA_AIR_CLOSED_V; // mechanically open while commanded closed: stuck
-    ui.boards[UI_DATA_BOARD_TSAC].status = CAN_PRIMARY_TSACSTATUS_MAINBOARDSTATUS_PRECHARGE;
+    ui.boards[UI_DATA_BOARD_TSAC].status = CAN_PRIMARY_TSAC_MAINBOARD_STATUS_PRECHARGE_CHECK;
     ui.hv.imd_fault = 0U;
     ui.hv.tsal_green_v = 0.0F;
     debug_api_sync(&debug, &ui);
@@ -184,7 +185,7 @@ void test_debug_hv_rules(void) {
     TEST_ASSERT_EQUAL_STRING("RED", prv_value(14U));
     TEST_ASSERT_EQUAL_STRING("FAULT/OK", prv_value(15U));
     TEST_ASSERT_EQUAL_HEX32(DEBUG_COLOR_ERROR, prv_color(15U));
-    ui.boards[UI_DATA_BOARD_TSAC].status = CAN_PRIMARY_TSACSTATUS_MAINBOARDSTATUS_TS_ON;
+    ui.boards[UI_DATA_BOARD_TSAC].status = CAN_PRIMARY_TSAC_MAINBOARD_STATUS_TS_ON;
     debug_api_sync(&debug, &ui);
     TEST_ASSERT_EQUAL_STRING("DONE", prv_value(12U));
 }
@@ -238,7 +239,7 @@ void test_debug_shutdown_missing_readings_do_not_break_the_chain(void) {
 void test_debug_sw_states(void) {
     prv_fill();
     ui.boards[UI_DATA_BOARD_PIPO] = (struct UIDataBoardInfo){ .commit = 0x3d2e9aaU, .libcan = { 17U, 0U, 0U }, .known = UI_DATA_BOARD_KNOWN_COMMIT | UI_DATA_BOARD_KNOWN_LIBCAN };
-    ui.boards[UI_DATA_BOARD_ECU] = (struct UIDataBoardInfo){ .libcan = { (uint16_t)can_version_major, (uint16_t)can_version_minor, (uint16_t)can_version_patch }, .status = CAN_PRIMARY_ECUFSM_VEHICLESTATUS_AS_READY, .known = UI_DATA_BOARD_KNOWN_LIBCAN };
+    ui.boards[UI_DATA_BOARD_ECU] = (struct UIDataBoardInfo){ .libcan = { (uint16_t)can_version_major, (uint16_t)can_version_minor, (uint16_t)can_version_patch }, .status = CAN_PRIMARY_KRAKEN_STATUS_AS_READY, .known = UI_DATA_BOARD_KNOWN_LIBCAN };
     ui.stale = UI_DATA_STALE_BIT(UI_DATA_SOURCE_STEERING_STATUS);
     prv_show(DEBUG_TAB_SW);
     TEST_ASSERT_EQUAL_STRING("AS READY", prv_value(2U));
@@ -253,8 +254,8 @@ void test_debug_sw_states(void) {
 
 void test_debug_sw_telemetry_names_and_own_row(void) {
     prv_fill();
-    ui.boards[UI_DATA_BOARD_TELEMETRY].status = CAN_PRIMARY_TELEMETRYFSM_STATUS_RUN;
-    ui.boards[UI_DATA_BOARD_STEERING_WHEEL].status = CAN_PRIMARY_STEERINGWHEELFSM_STATUS_IDLE;
+    ui.boards[UI_DATA_BOARD_TELEMETRY].status = CAN_PRIMARY_TELEMETRY_STATUS_RUN;
+    ui.boards[UI_DATA_BOARD_STEERING_WHEEL].status = CAN_PRIMARY_STEERING_WHEEL_STATUS_IDLE;
     ui.stale = UINT64_MAX & ~UI_DATA_STALE_BIT(UI_DATA_SOURCE_TELEMETRY_STATUS); // every bit, even past the last source
     prv_show(DEBUG_TAB_SW);
     TEST_ASSERT_EQUAL_STRING_MESSAGE("RUN", prv_value((uint8_t)((3U * UI_DATA_BOARD_TELEMETRY) + 2U)), "TelemetryFsm has its own names");
@@ -273,6 +274,42 @@ void test_debug_pipo_blown_fuse_is_red(void) {
     TEST_ASSERT_EQUAL_STRING("0.4 A", prv_value((uint8_t)(3U + (2U * UI_DATA_PIPO_LINE_STEERING))));
     prv_show(DEBUG_TAB_LV);
     TEST_ASSERT_EQUAL_STRING("1 BLOWN", prv_value(14U));
+}
+
+void test_debug_pedals_show_each_pressure_sensor_voltage_under_its_pressure(void) {
+    prv_fill();
+    ui.pedals.pressure_v = (struct UIDataCorners){ 1.11F, 1.22F, 1.33F, 1.44F };
+    prv_show(DEBUG_TAB_PEDALS);
+    TEST_ASSERT_EQUAL_STRING("9.8 bar", prv_value(16U));
+    TEST_ASSERT_EQUAL_STRING("1.33 V", prv_value(17U));
+    TEST_ASSERT_EQUAL_STRING("1.44 V", prv_value(19U));
+    ui.stale = UI_DATA_STALE_BIT(UI_DATA_SOURCE_PEDALS_VOLTAGE);
+    prv_show(DEBUG_TAB_PEDALS);
+    TEST_ASSERT_EQUAL_STRING_MESSAGE(DEBUG_NO_VALUE, prv_value(13U), "The voltage follows PedalsThrottleVoltages");
+    TEST_ASSERT_EQUAL_STRING_MESSAGE("12.1 bar", prv_value(12U), "the pressure follows PedalsBrake");
+}
+
+void test_debug_inverter_status_uses_the_libcan_names(void) {
+    prv_fill();
+    ui.powertrain.inverter_status[0] = CAN_PRIMARY_INVERTER_STATUS_DRIVE;
+    ui.powertrain.inverter_status[2] = CAN_PRIMARY_INVERTER_STATUS_CONFIG_ERROR;
+    ui.powertrain.inverter_status[3] = 9U;
+    prv_show(DEBUG_TAB_INVERTERS);
+    TEST_ASSERT_EQUAL_STRING("DRIVE", prv_value(12U));
+    TEST_ASSERT_EQUAL_HEX32(DEBUG_COLOR_OK, prv_color(12U));
+    TEST_ASSERT_EQUAL_STRING("CFG ERR", prv_value(14U));
+    TEST_ASSERT_EQUAL_HEX32(DEBUG_COLOR_ERROR, prv_color(14U));
+    TEST_ASSERT_EQUAL_STRING_MESSAGE("ERROR", prv_value(15U), "An unknown value reads as an error");
+}
+
+void test_debug_as_shows_the_mission_name(void) {
+    prv_fill();
+    ui.mission = CAN_PRIMARY_AS_MISSIONS_BRAKE_TEST;
+    prv_show(DEBUG_TAB_AS);
+    TEST_ASSERT_EQUAL_STRING("BRAKE TEST", prv_value(8U));
+    ui.mission_known = 0U;
+    prv_show(DEBUG_TAB_AS);
+    TEST_ASSERT_EQUAL_STRING(DEBUG_NO_VALUE, prv_value(8U));
 }
 
 void test_debug_inverters_control_enable_is_one_for_all_four(void) {
@@ -345,6 +382,9 @@ int main(void) {
     RUN_TEST(test_debug_sw_states);
     RUN_TEST(test_debug_sw_telemetry_names_and_own_row);
     RUN_TEST(test_debug_pipo_blown_fuse_is_red);
+    RUN_TEST(test_debug_pedals_show_each_pressure_sensor_voltage_under_its_pressure);
+    RUN_TEST(test_debug_inverter_status_uses_the_libcan_names);
+    RUN_TEST(test_debug_as_shows_the_mission_name);
     RUN_TEST(test_debug_inverters_control_enable_is_one_for_all_four);
     RUN_TEST(test_debug_brake_bias_comes_from_the_pedals_board);
     RUN_TEST(test_debug_wheel_rules);

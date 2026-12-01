@@ -24,23 +24,19 @@
 
 #include <stdint.h>
 
+#define UI_DATA_ECU_UNKNOWN (UINT8_MAX) /*!< UIData.ecu_state before the first EcuFsm and while the ECU is silent */
+#define UI_DATA_SECTOR_MAX (16U)        /*!< Most microsectors SectorInfo.count can announce */
+
 /*!
- * \brief High-level vehicle state shown in the center-top box.
- *
- * \details Generic states that map onto the FSM; the dashboard turns the
- *     enum into a short human-readable string. Add an entry here when a new
- *     state needs to surface on the UI.
+ * \brief How a state reads, turned into a colour by each page.
  */
-enum UIDataVehicleState {
-    UI_DATA_VEHICLE_STATE_IDLE,       /*!< "IDLE"       */
-    UI_DATA_VEHICLE_STATE_PRECHARGE,  /*!< "PRECHARGE"  */
-    UI_DATA_VEHICLE_STATE_DISCHARGE,  /*!< "DISCHARGE"  */
-    UI_DATA_VEHICLE_STATE_TSON,       /*!< "TSON"      */
-    UI_DATA_VEHICLE_STATE_DRIVE,      /*!< "DRIVE"      */
-    UI_DATA_VEHICLE_STATE_AUTONOMOUS, /*!< "AUTONOMOUS" */
-    UI_DATA_VEHICLE_STATE_FLASH,      /*!< "FLASH"      */
-    UI_DATA_VEHICLE_STATE_ERROR,      /*!< "ERROR"      */
-    UI_DATA_VEHICLE_STATE_COUNT,
+enum UIDataLevel : uint8_t {
+    UI_DATA_LEVEL_NEUTRAL, /*!< Nothing to report (white) */
+    UI_DATA_LEVEL_MUTED,   /*!< Not doing anything yet (grey) */
+    UI_DATA_LEVEL_OK,      /*!< Driving (green) */
+    UI_DATA_LEVEL_WARNING, /*!< In a transition, or flashing (yellow) */
+    UI_DATA_LEVEL_ERROR,   /*!< Fatal or emergency (red) */
+    UI_DATA_LEVEL_AS,      /*!< Autonomous mission finished (blue) */
 };
 
 /*!
@@ -61,33 +57,32 @@ enum UIDataSource : uint8_t {
     UI_DATA_SOURCE_MOTOR,    /*!< MotorTemperature */
     UI_DATA_SOURCE_THROTTLE, /*!< PedalsThrottle */
     UI_DATA_SOURCE_BRAKE,    /*!< PedalsBrake */
-    UI_DATA_SOURCE_LAP,      /*!< CurrentLap */
+    UI_DATA_SOURCE_LAP,      /*!< SectorInfo */
 
     UI_DATA_SOURCE_HV_VOLTAGE,       /*!< TsacMainboardVoltageInfo */
     UI_DATA_SOURCE_HV_CURRENT,       /*!< TsacMainboardCurrentInfo */
     UI_DATA_SOURCE_HV_FEEDBACK,      /*!< TsacMainboardFeedback */
     UI_DATA_SOURCE_HV_STATUS,        /*!< TsacStatus */
     UI_DATA_SOURCE_HV_SHUTDOWN,      /*!< TsacMainboardShutdown */
-    UI_DATA_SOURCE_ECU_SHUTDOWN,     /*!< ShutdownState */
+    UI_DATA_SOURCE_ECU_SHUTDOWN,     /*!< ShutdownEcu */
     UI_DATA_SOURCE_HV_COOLING_1,     /*!< TsacMainboardCoolingTemperature1 */
     UI_DATA_SOURCE_HV_COOLING_2,     /*!< TsacMainboardCoolingTemperature2 */
-    UI_DATA_SOURCE_TORQUE,           /*!< MotorTorque */
+    UI_DATA_SOURCE_TORQUE,           /*!< EcuTorqueRequested */
     UI_DATA_SOURCE_COOLING_MOTOR,    /*!< CoolingMotorTemperature */
     UI_DATA_SOURCE_COOLING_CIRCUIT,  /*!< CoolingCircuitTemperature */
     UI_DATA_SOURCE_COOLING_OUT,      /*!< CoolingOut */
-    UI_DATA_SOURCE_TYRE_FRONT,       /*!< TyreTemperatureFront */
-    UI_DATA_SOURCE_TYRE_REAR,        /*!< TyreTemperatureRear */
     UI_DATA_SOURCE_DAS_SHUTDOWN,     /*!< DasShutdown */
     UI_DATA_SOURCE_PIPO_SHUTDOWN,    /*!< PipoShutdown */
     UI_DATA_SOURCE_EBS,              /*!< BrakesEBS */
     UI_DATA_SOURCE_LV_VOLTAGE,       /*!< LvacVoltageInfo */
     UI_DATA_SOURCE_LV_TEMP,          /*!< LvacTemperatureInfo */
     UI_DATA_SOURCE_LV_STATUS,        /*!< LvacFsm */
-    UI_DATA_SOURCE_PIPO_SUPPLY,      /*!< PowerSupply */
+    UI_DATA_SOURCE_PIPO_SUPPLY,      /*!< PipoPowerSupply */
     UI_DATA_SOURCE_PIPO_LINES_LOW,   /*!< LineCurrentLowPower */
     UI_DATA_SOURCE_PIPO_LINES_HIGH,  /*!< LineCurrentHighPower */
     UI_DATA_SOURCE_PIPO_LINES_AS,    /*!< LineCurrentHighPowerAs */
     UI_DATA_SOURCE_PIPO_STATUS,      /*!< PipoFsm */
+    UI_DATA_SOURCE_PIPO_FUSES,       /*!< PipoFuses */
     UI_DATA_SOURCE_IMU_ACC,          /*!< ImuAcceleration */
     UI_DATA_SOURCE_IMU_GYRO,         /*!< ImuAngularRate */
     UI_DATA_SOURCE_POSITION,         /*!< EstimatedVehiclePosition */
@@ -96,26 +91,26 @@ enum UIDataSource : uint8_t {
     UI_DATA_SOURCE_DAS_FRONT_STATUS, /*!< DasFrontFsm */
     UI_DATA_SOURCE_DAS_REAR_STATUS,  /*!< DasRearFsm */
     UI_DATA_SOURCE_TELEMETRY_STATUS, /*!< TelemetryFsm */
+    UI_DATA_SOURCE_CONTROL_MAPS,     /*!< ControlMaps: the maps the ECU applies (D58) */
+    UI_DATA_SOURCE_INVERTER_STATUS,  /*!< InverterTelemetry: status, control enable, DC link */
+    UI_DATA_SOURCE_MOTOR_SPEED,      /*!< MotorSpeed */
+    UI_DATA_SOURCE_TORQUE_ACTUAL,    /*!< MotorTorqueReadings: the torque the motors deliver */
+    UI_DATA_SOURCE_BRAKE_BIAS,       /*!< BrakeBias: measured and target (pedals board) */
+    UI_DATA_SOURCE_PEDALS_VOLTAGE,   /*!< PedalsThrottleVoltages: APPS and brake pressure sensors */
 
-    UI_DATA_SOURCE_INVERTER_STATUS, /*!< TODO(libcan): inverter status, control enable, DC link */
-    UI_DATA_SOURCE_MOTOR_SPEED,     /*!< TODO(libcan): motor speed (rpm) */
-    UI_DATA_SOURCE_TORQUE_ACTUAL,   /*!< TODO(libcan): torque the motors deliver (MotorTorque is the ECU's set-point) */
-    UI_DATA_SOURCE_TYRE_PRESSURE,   /*!< TODO(libcan) */
-    UI_DATA_SOURCE_DISC_TEMP,       /*!< TODO(libcan) */
-    UI_DATA_SOURCE_COOLING_TANK,    /*!< TODO(libcan): tank temperature and level */
-    UI_DATA_SOURCE_BRAKE_BIAS,      /*!< TODO(libcan): measured and commanded brake bias (pedals board) */
-    UI_DATA_SOURCE_PEDALS_VOLTAGE,  /*!< TODO(libcan): APPS and brake sensor voltages */
-    UI_DATA_SOURCE_GPS,             /*!< TODO(libcan): latitude, longitude, GPS speed */
-    UI_DATA_SOURCE_PC_AS,           /*!< TODO(libcan): AS computer status */
-    UI_DATA_SOURCE_MISSION,         /*!< TODO(libcan): selected mission (#11) */
-    UI_DATA_SOURCE_EBS_STATE,       /*!< TODO(libcan): EBS armed state */
-    UI_DATA_SOURCE_PIPO_FUSES,      /*!< TODO(libcan): fuse status per line */
-    UI_DATA_SOURCE_PIPO_CHARGER,    /*!< TODO(libcan): charger input voltage */
-    UI_DATA_SOURCE_SHUTDOWN_EXTRA,  /*!< TODO(libcan): A-arms, inverter interlock */
-    UI_DATA_SOURCE_SUSPENSION,      /*!< TODO(libcan): travel per corner (today heave and roll) */
-    UI_DATA_SOURCE_LV_REASON,       /*!< TODO(libcan): LV state reason */
+    UI_DATA_SOURCE_TYRE_TEMP,      /*!< TODO(libcan): TyreTemperatureFront/Rear were removed */
+    UI_DATA_SOURCE_TYRE_PRESSURE,  /*!< TODO(libcan) */
+    UI_DATA_SOURCE_DISC_TEMP,      /*!< TODO(libcan) */
+    UI_DATA_SOURCE_COOLING_TANK,   /*!< TODO(libcan): tank temperature and level */
+    UI_DATA_SOURCE_GPS,            /*!< TODO(libcan): latitude, longitude, GPS speed */
+    UI_DATA_SOURCE_PC_AS,          /*!< TODO(libcan): AS computer status */
+    UI_DATA_SOURCE_EBS_STATE,      /*!< TODO(libcan): EBS armed state */
+    UI_DATA_SOURCE_LV_CHARGE,      /*!< TODO(libcan): LVAC charge current (from CORVI) */
+    UI_DATA_SOURCE_SHUTDOWN_EXTRA, /*!< TODO(libcan): A-arms, inverter interlock */
+    UI_DATA_SOURCE_SUSPENSION,     /*!< TODO(libcan): travel per corner */
+    UI_DATA_SOURCE_LV_REASON,      /*!< TODO(libcan): LV state reason */
     UI_DATA_SOURCE_COUNT,
-    UI_DATA_SOURCE_FIRST_PLACEHOLDER = UI_DATA_SOURCE_INVERTER_STATUS, /*!< Sources from here on have no message yet */
+    UI_DATA_SOURCE_FIRST_PLACEHOLDER = UI_DATA_SOURCE_TYRE_TEMP, /*!< Sources from here on have no message yet */
 };
 
 static_assert(UI_DATA_SOURCE_COUNT <= 64U, "UIData.stale has one bit per source");
@@ -276,25 +271,14 @@ struct UIDataHv {
  * \brief Motors and inverters.
  */
 struct UIDataPowertrain {
-    struct UIDataCorners torque;        /*!< MotorTorque: what the ECU sets, Nm */
-    struct UIDataWindow torque_window;  /*!< Highest delivered torque in the last 10 s (TODO(libcan)) */
-    struct UIDataWindow rpm_window;     /*!< Highest speed in the last 10 s (TODO(libcan)) */
+    struct UIDataCorners torque;        /*!< EcuTorqueRequested: what the ECU sets, Nm */
+    struct UIDataWindow torque_window;  /*!< Highest delivered torque (MotorTorqueReadings) in the last 10 s */
+    struct UIDataWindow rpm_window;     /*!< Highest MotorSpeed in the last 10 s */
     struct UIDataCorners motor_temp;    /*!< MotorTemperature, °C */
     struct UIDataCorners inverter_temp; /*!< InverterTemperature, °C */
-    float dc_link_v;                    /*!< Inverter DC link (TODO(libcan)) */
-    uint8_t inverter_status[4];         /*!< UIDataInverterStatus per wheel (TODO(libcan)) */
-    uint8_t control_enable;             /*!< sdEnd as the inverters read it, one for all four (TODO(libcan)) */
-};
-
-/*!
- * \brief Inverter status (TODO(libcan): replace with the inverter message's enum).
- */
-enum UIDataInverterStatus : uint8_t {
-    UI_DATA_INVERTER_OFF,
-    UI_DATA_INVERTER_RUN,
-    UI_DATA_INVERTER_DERATE,
-    UI_DATA_INVERTER_FAULT,
-    UI_DATA_INVERTER_STATUS_COUNT,
+    float dc_link_v;                    /*!< InverterTelemetry DC link */
+    uint8_t inverter_status[4];         /*!< Raw CanPrimaryInverterStatus, inverters 1-4 */
+    uint8_t control_enable;             /*!< sdEnd as the inverters read it, one for all four */
 };
 
 /*!
@@ -314,25 +298,25 @@ struct UIDataCooling {
  */
 struct UIDataPedals {
     float apps_percent[3];
-    float apps_v[3];       /*!< TODO(libcan) */
-    float brake_sensor_v;  /*!< TODO(libcan) */
+    float apps_v[3];       /*!< Sensor voltages */
     float brake_travel;    /*!< Brake pedal, 0..100 */
     float bots_v;          /*!< Brake over-travel switch, shutdown voltage */
-    float bias;            /*!< Measured brake bias, % front, from the pedals board (TODO(libcan)) */
-    float bias_set;        /*!< Commanded brake bias, % front, from the pedals board (TODO(libcan)) */
+    float bias;            /*!< Measured brake bias, % front, from the pedals board */
+    float bias_set;        /*!< Target brake bias, % front, from the pedals board */
     float ebs_tank_bar[2]; /*!< EBS tanks 1, 2 */
     float ebs_line_bar[2]; /*!< EBS lines 1, 2 */
     float ebs_load_n[2];   /*!< EBS strain gauges 1, 2 */
     struct UIDataCorners pressure_bar;
-    uint8_t plausibility; /*!< Raw ThrottlePlausibility */
-    uint8_t ebs_armed;    /*!< TODO(libcan) */
+    struct UIDataCorners pressure_v; /*!< Brake pressure sensor voltages */
+    uint8_t plausibility;            /*!< Raw ThrottlePlausibility */
+    uint8_t ebs_armed;               /*!< TODO(libcan) */
 };
 
 /*!
  * \brief Vehicle dynamics and the DAS boards.
  */
 struct UIDataChassis {
-    struct UIDataCorners tyre_temp;
+    struct UIDataCorners tyre_temp;         /*!< TODO(libcan) */
     struct UIDataCorners tyre_pressure_bar; /*!< TODO(libcan) */
     struct UIDataCorners disc_temp;         /*!< TODO(libcan) */
     struct UIDataCorners suspension_mm;     /*!< TODO(libcan) */
@@ -353,14 +337,14 @@ struct UIDataLv {
     float cell_v_max;
     float cell_v_min;
     float current_a;
-    float charge_a; /*!< TODO(libcan) */
+    float charge_a; /*!< LVAC charge current from CORVI (TODO(libcan)) */
     float t_max;
-    float input_v;   /*!< PIPO input (LV battery) */
-    float charger_v; /*!< PIPO charger input (TODO(libcan)) */
-    float out_a;     /*!< PIPO total output current */
-    float out_w;     /*!< PIPO total output power */
+    float input_v; /*!< PIPO input from the LVAC (LV battery) */
+    float corvi_v; /*!< PIPO input from CORVI (the DC-DC off the HV) */
+    float out_a;   /*!< PIPO total output current */
+    float out_w;   /*!< PIPO total output power */
     float line_a[UI_DATA_PIPO_LINE_COUNT];
-    uint16_t fuse_blown; /*!< Bit per UIDataPipoLine (TODO(libcan)) */
+    uint16_t fuse_blown; /*!< Bit per UIDataPipoLine */
     uint8_t reason;      /*!< TODO(libcan) */
 };
 
@@ -368,18 +352,20 @@ struct UIDataLv {
  * \brief Snapshot rendered by the pages.
  */
 struct UIData {
-    /* Scenario presets (mirror of the parameters module). */
+    /* Control maps the ECU applies (ControlMaps, D58). */
     uint8_t power;   /*!< 0..10 */
     uint8_t regen;   /*!< 0..10 */
     uint8_t torque;  /*!< 0..10 */
     uint8_t slip_on; /*!< 0/1 (slip / traction control toggle) */
-    uint8_t ptt;     /*!< 0/1 (push-to-talk keyed) */
+    uint8_t ptt;     /*!< 0/1 (push-to-talk keyed, the wheel's own) */
 
-    /* Vehicle state shown in the center-top box. */
-    uint8_t vehicle_state; /*!< UIDataVehicleState as a uint8_t to keep the layout packed */
-    uint8_t autonomous;    /*!< 1 while EcuFsm reports a state of the AS branch (AS_EMERGENCY included) */
-    uint8_t ecu_status;    /*!< Raw EcuFsm vehicle status */
-    uint8_t mission;       /*!< TODO(libcan, #11) */
+    /* ECU (EcuFsm). */
+    uint8_t ecu_state;     /*!< Raw CanPrimaryKrakenStatus, UI_DATA_ECU_UNKNOWN until EcuFsm and while it is silent */
+    uint8_t as_status;     /*!< Raw CanPrimaryAsStatus */
+    uint8_t mission;       /*!< Raw CanPrimaryAsMissions: the last mission the ECU reported (kept while it is silent) */
+    uint8_t mission_known; /*!< 1 once the ECU has reported its mission (D57): until then no page, no TX */
+    uint8_t maps_known;    /*!< 1 once the ECU has reported its control maps: until then no ControlMapsSet */
+    uint8_t autonomous;    /*!< 1 while the reported mission is not MANUAL */
     uint8_t pc_as_status;  /*!< TODO(libcan) */
 
     /* High-voltage pack. */
@@ -397,9 +383,13 @@ struct UIData {
     /* Inverter. */
     int16_t inverter_temp; /*!< Hottest inverter temperature in °C */
 
-    /* Lap. */
-    uint8_t lap_current;  /*!< Current lap number */
-    int32_t lap_delta_ms; /*!< Signed delta vs the best lap, in ms */
+    /* Lap (SectorInfo). */
+    uint8_t lap_current;                       /*!< Current lap number */
+    int32_t lap_delta_ms;                      /*!< Signed delta vs the best lap, in ms */
+    uint32_t last_lap_ms;                      /*!< Time of the lap just finished */
+    uint8_t last_lap_shown;                    /*!< 1 for 2 s after a lap ends: the dashboard shows last_lap_ms over the delta */
+    uint8_t sector_count;                      /*!< Microsectors of the track, 0 until the first SectorInfo */
+    uint8_t sector_status[UI_DATA_SECTOR_MAX]; /*!< Raw CanPrimarySectorStatus per microsector, INVALID until done this lap */
 
     /* Motor temperatures (FL, FR, RL, RR); the dashboard shows the hottest. */
     int16_t motor_fl_temp;

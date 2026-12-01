@@ -102,6 +102,14 @@ enum ParametersReturnCode parameters_api_set(const enum InputsSharedParameterID 
     return prv_parameters_api_apply_value(parameter_id, prv_parameters_api_clamp_to_allowed(parameter_id, (int16_t)value));
 }
 
+enum ParametersReturnCode parameters_api_adopt(const enum InputsSharedParameterID parameter_id, uint8_t value) {
+    if (parameter_id >= INPUTS_SHARED_PARAMETER_ID_COUNT) {
+        return PARAMETERS_RC_ERROR;
+    }
+    parameters_handler.values[parameter_id] = prv_parameters_api_clamp_to_allowed(parameter_id, (int16_t)value);
+    return PARAMETERS_RC_OK;
+}
+
 enum ParametersReturnCode parameters_api_toggle(enum InputsSharedParameterID parameter_id) {
     if (parameter_id >= INPUTS_SHARED_PARAMETER_ID_COUNT) {
         return PARAMETERS_RC_ERROR;

@@ -18,6 +18,7 @@
 #include "box.h"
 #include "colors.h"
 #include "label.h"
+#include "ui/data/ui-data.h"
 #include "ui/style.h"
 
 #include <stdint.h>
@@ -29,9 +30,10 @@
 #define DASHBOARD_COLOR_ALL_OK (STYLE_GREEN)
 #define DASHBOARD_COLOR_WARNING (STYLE_YELLOW)
 #define DASHBOARD_COLOR_ERROR (STYLE_RED)
-#define DASHBOARD_COLOR_PTT (STYLE_BLUE)          /*!< MISSION cell while push-to-talk is held */
-#define DASHBOARD_COLOR_TRACK (STYLE_BLACK)       /*!< Pedal bar track */
-#define DASHBOARD_COLOR_SECTOR (STYLE_LIGHT_GRAY) /*!< Microsector not driven yet */
+#define DASHBOARD_COLOR_PTT (STYLE_BLUE)           /*!< MISSION cell while push-to-talk is held */
+#define DASHBOARD_COLOR_TRACK (STYLE_BLACK)        /*!< Pedal bar track */
+#define DASHBOARD_COLOR_SECTOR (STYLE_LIGHT_GRAY)  /*!< Microsector INVALID: not driven yet this lap */
+#define DASHBOARD_COLOR_SECTOR_BEST (STYLE_PURPLE) /*!< Microsector BEST (SLOW yellow, FAST green) */
 
 // TODO: tune these data (and integrate S.P.E.C.)
 #define DASHBOARD_THRESHOLD_HV_SOC_PERCENT_WARNING (30U)               /* at or below this SoC is a warning */
@@ -64,21 +66,15 @@ enum DashboardReturnCode {
 enum DashboardFieldId : uint8_t {
     DASHBOARD_FIELD_BACKGROUND, /*!< Whole screen, LIGHT_GRAY: the grid lines */
 
-    DASHBOARD_FIELD_MISSION_LABEL, /*!< "MISSION" (turns PTT blue with the value) */
-    DASHBOARD_FIELD_MISSION,       /*!< Mission name */
-    DASHBOARD_FIELD_STATE_LABEL,   /*!< "STATE" */
-    DASHBOARD_FIELD_STATE,         /*!< Vehicle state */
-    DASHBOARD_FIELD_LAP_LABEL,     /*!< "LAP 7" */
-    DASHBOARD_FIELD_LAP_DELTA,     /*!< Delta to the best lap, "-0.420" */
-    DASHBOARD_FIELD_LAP_STRIP,     /*!< Background of the microsectors */
-    DASHBOARD_FIELD_MICROSECTOR_1, /*!< TODO(libcan): no microsector data yet, the 8 stay LIGHT_GRAY, also microsector number might be dynamic */
-    DASHBOARD_FIELD_MICROSECTOR_2,
-    DASHBOARD_FIELD_MICROSECTOR_3,
-    DASHBOARD_FIELD_MICROSECTOR_4,
-    DASHBOARD_FIELD_MICROSECTOR_5,
-    DASHBOARD_FIELD_MICROSECTOR_6,
-    DASHBOARD_FIELD_MICROSECTOR_7,
-    DASHBOARD_FIELD_MICROSECTOR_8,
+    DASHBOARD_FIELD_MISSION_LABEL,     /*!< "MISSION" (turns PTT blue with the value) */
+    DASHBOARD_FIELD_MISSION,           /*!< Mission name */
+    DASHBOARD_FIELD_STATE_LABEL,       /*!< "STATE" */
+    DASHBOARD_FIELD_STATE,             /*!< Vehicle state */
+    DASHBOARD_FIELD_LAP_LABEL,         /*!< "LAP 7" */
+    DASHBOARD_FIELD_LAP_DELTA,         /*!< Delta to the best lap, "-0.420"; the lap time for 2 s when a lap ends */
+    DASHBOARD_FIELD_LAP_STRIP,         /*!< Background of the microsectors */
+    DASHBOARD_FIELD_MICROSECTOR_FIRST, /*!< UI_DATA_SECTOR_MAX bars; SectorInfo.count of them shown, sized to fill the strip */
+    DASHBOARD_FIELD_MICROSECTOR_LAST = DASHBOARD_FIELD_MICROSECTOR_FIRST + UI_DATA_SECTOR_MAX - 1U,
 
     DASHBOARD_FIELD_HV_LABEL,       /*!< "HV" */
     DASHBOARD_FIELD_HV_SOC,         /*!< HV state of charge */
@@ -96,9 +92,9 @@ enum DashboardFieldId : uint8_t {
     DASHBOARD_FIELD_INVERTER_LABEL,   /*!< "INVERTER MAX" */
     DASHBOARD_FIELD_INVERTER,         /*!< Hottest inverter */
     DASHBOARD_FIELD_BRAKE_BIAS_LABEL, /*!< "BRAKE BIAS" */
-    DASHBOARD_FIELD_BRAKE_BIAS,       /*!< TODO(libcan): no brake bias on the bus yet, "--" */
+    DASHBOARD_FIELD_BRAKE_BIAS,       /*!< Measured brake bias (BrakeBias) */
 
-    DASHBOARD_FIELD_POWER_LABEL, /*!< Maps row (TODO(#10): values from the ECU) */
+    DASHBOARD_FIELD_POWER_LABEL, /*!< Maps row: what the ECU applies (ControlMaps, D58) */
     DASHBOARD_FIELD_POWER,
     DASHBOARD_FIELD_REGEN_LABEL,
     DASHBOARD_FIELD_REGEN,

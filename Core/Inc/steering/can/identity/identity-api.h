@@ -31,11 +31,12 @@ enum IdentityReturnCode identity_api_init(void);
  * \brief Send state identity informations.
  *
  * \param status The current steering wheel FSM status.
+ * \param mission The mission the wheel asks for (today: the one the ECU reports, D57).
  *
  * \retval IDENTITY_RC_OK if the identity information was sent successfully.
  * \retval IDENTITY_RC_ERROR if there was an error sending the identity information.
  */
-enum IdentityReturnCode identity_api_send_state(enum CanPrimarySteeringwheelfsmStatus status);
+enum IdentityReturnCode identity_api_send_state(enum CanPrimarySteeringWheelStatus status, enum CanPrimaryAsMissionsSet mission);
 
 /*!
  * \brief Queue the firmware version (SteeringWheelVersion + VersionInfo).

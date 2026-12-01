@@ -24,7 +24,7 @@ EAGLETRT_STATIC struct IdentityHandler identity_handler;
  * \param message The message union holding the payload.
  * \param length The on-bus length of the message, in bytes.
  */
-EAGLETRT_STATIC void prv_identity_api_queue(enum CanPrimaryMessageFrameId frame_id, union CanPrimaryMessages *message, uint8_t length) {
+EAGLETRT_STATIC void prv_identity_api_queue(enum CanPrimaryMessageFrameId frame_id, union CanPrimaryMessage *message, uint8_t length) {
     struct CanCommunicationFrame frame;
     if (can_primary_api_serialize_from_id(frame_id, message, frame.data) == -1) {
         return;
@@ -43,10 +43,11 @@ enum IdentityReturnCode identity_api_init(void) {
     return IDENTITY_RC_OK;
 }
 
-enum IdentityReturnCode identity_api_send_state(enum CanPrimarySteeringwheelfsmStatus status) {
-    union CanPrimaryMessages message;
+enum IdentityReturnCode identity_api_send_state(enum CanPrimarySteeringWheelStatus status, enum CanPrimaryAsMissionsSet mission) {
+    union CanPrimaryMessage message;
     message.steeringwheelfsm = (struct CanPrimarySteeringwheelfsm){
         .status = status,
+        .mission = mission,
     };
     prv_identity_api_queue(
         CAN_PRIMARY_MESSAGE_FRAME_ID_STEERINGWHEELFSM,
@@ -56,7 +57,7 @@ enum IdentityReturnCode identity_api_send_state(enum CanPrimarySteeringwheelfsmS
 }
 
 enum IdentityReturnCode identity_api_send_version(void) {
-    union CanPrimaryMessages message;
+    union CanPrimaryMessage message;
     message.steeringwheelversion = (struct CanPrimarySteeringwheelversion){
         .major = IDENTITY_VERSION_MAJOR,
         .minor = IDENTITY_VERSION_MINOR,
@@ -68,9 +69,9 @@ enum IdentityReturnCode identity_api_send_version(void) {
         can_primary_byte_size_steeringwheelversion);
 
     message.steeringwheelversioninfo = (struct CanPrimarySteeringwheelversioninfo){
-        .buildtime = identity_handler.build_time,
-        .commithash = IDENTITY_VERSION_INFO_COMMIT_HASH,
-        .dirty = IDENTITY_VERSION_DIRTY,
+        .build_time = identity_handler.build_time,
+        .commit_hash = IDENTITY_VERSION_INFO_COMMIT_HASH,
+        .dirty = IDENTITY_VERSION_DIRTY != 0,
     };
     prv_identity_api_queue(
         CAN_PRIMARY_MESSAGE_FRAME_ID_STEERINGWHEELVERSIONINFO,
@@ -80,7 +81,7 @@ enum IdentityReturnCode identity_api_send_version(void) {
 }
 
 enum IdentityReturnCode identity_api_send_libcan_version(void) {
-    union CanPrimaryMessages message;
+    union CanPrimaryMessage message;
     message.steeringwheellibcanversion = (struct CanPrimarySteeringwheellibcanversion){
         .major = can_version_major,
         .minor = can_version_minor,
@@ -92,9 +93,9 @@ enum IdentityReturnCode identity_api_send_libcan_version(void) {
         can_primary_byte_size_steeringwheellibcanversion);
 
     message.steeringwheellibcanversioninfo = (struct CanPrimarySteeringwheellibcanversioninfo){
-        .generationtime = (uint32_t)can_generation_time,
-        .commithash = 0,
-        .dirty = 0,
+        .generation_time = (uint32_t)can_generation_time,
+        .commit_hash = 0,
+        .dirty = false,
     };
     prv_identity_api_queue(
         CAN_PRIMARY_MESSAGE_FRAME_ID_STEERINGWHEELLIBCANVERSIONINFO,
