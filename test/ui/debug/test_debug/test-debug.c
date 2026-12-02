@@ -343,7 +343,7 @@ void test_debug_brake_bias_comes_from_the_pedals_board(void) {
 void test_debug_wheel_rules(void) {
     prv_fill();
     ui.wheel.can_bus_state = WHEEL_HEALTH_BUS_OFF;
-    ui.wheel.can_tx_unjams = 1U;
+    ui.wheel.can_tx_dropped = 1U;
     ui.wheel.can_tx_fifo_free = 0U;
     ui.wheel.can_last_error = 7U;
     ui.wheel.uptime_s = 3600U + (23U * 60U) + 59U;

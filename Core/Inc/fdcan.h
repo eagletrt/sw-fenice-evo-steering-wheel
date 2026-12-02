@@ -52,7 +52,7 @@ extern FDCAN_HandleTypeDef hfdcan2;
  *     or the wheel can't be reflashed over CAN.
  */
 #ifndef FDCAN_PRIMARY_PERIPHERAL
-#define FDCAN_PRIMARY_PERIPHERAL 2
+#define FDCAN_PRIMARY_PERIPHERAL 1
 #endif
 
 /*!
@@ -60,9 +60,9 @@ extern FDCAN_HandleTypeDef hfdcan2;
  *
  * \details A wheel that receives but sends nothing shows one of three
  *     patterns: bus_offs and transmit_errors climbing (the frames leave the
- *     controller but never reach the bus: transceiver / TX line), unjams
- *     climbing with transmit_errors low (requests stuck in the Tx FIFO), or
- *     restricted_exits climbing (restricted operation mode).
+ *     controller but never reach the bus: transceiver / TX line), dropped
+ *     climbing with transmit_errors at 128 and an ACK error (nobody else
+ *     acknowledges), or restricted_exits climbing (restricted operation mode).
  */
 struct FdcanTxDiagnostics {
     uint32_t transmit_errors;  /*!< ECR.TEC, 0..255 (bus-off past 255) */
@@ -73,7 +73,7 @@ struct FdcanTxDiagnostics {
     uint32_t tx_fifo_free;     /*!< TXFQS.TFFL, free Tx FIFO elements */
     uint32_t tx_fifo_size;     /*!< Tx FIFO elements (.ioc) */
     uint32_t refused;          /*!< Frames refused by a full Tx FIFO since boot */
-    uint32_t unjams;           /*!< Times every pending request was cancelled */
+    uint32_t dropped;          /*!< Frames dropped for waiting too long in the Tx FIFO */
     uint32_t restricted_exits; /*!< Times restricted operation mode was left */
     uint32_t bus_offs;         /*!< Bus-off restarts since boot */
 };

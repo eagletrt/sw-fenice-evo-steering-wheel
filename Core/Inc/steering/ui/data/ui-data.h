@@ -231,7 +231,7 @@ struct WheelHealth {
     uint32_t can_tx_fifo_free;    /*!< Free Tx FIFO elements */
     uint32_t can_tx_fifo_size;    /*!< Tx FIFO elements */
     uint32_t can_tx_refused;      /*!< Frames refused by a full Tx FIFO since boot */
-    uint32_t can_tx_unjams;       /*!< Times every pending Tx request was cancelled */
+    uint32_t can_tx_dropped;      /*!< Frames dropped for waiting too long in the Tx FIFO */
     uint32_t can_restricted;      /*!< Times restricted operation mode was left */
     uint32_t frame_max_us;        /*!< Longest frame (first DMA2D transfer to the swap) in the window */
     uint32_t dma2d_errors;        /*!< DMA2D transfer errors since boot */

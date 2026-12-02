@@ -172,7 +172,7 @@ EAGLETRT_STATIC void prv_main_report_stats(void) {
     // Transmit health of the primary bus: tells why a wheel that receives sends nothing.
     // Read by prv_main_read_health just before: a second PSR read would clear LEC.
     const struct FdcanTxDiagnostics *can = &prv_main_can;
-    EAGLETRT_API_UNUSED(logger_api_log(LOGGER_LEVEL_INFO, "can p tec %lu rec %lu lec %lu ep %u free %lu ref %lu unj %lu asm %lu", can->transmit_errors, can->receive_errors, can->last_error_code, can->error_passive ? 1U : 0U, can->tx_fifo_free, can->refused, can->unjams, can->restricted_exits));
+    EAGLETRT_API_UNUSED(logger_api_log(LOGGER_LEVEL_INFO, "can p tec %lu rec %lu lec %lu ep %u free %lu ref %lu drop %lu asm %lu", can->transmit_errors, can->receive_errors, can->last_error_code, can->error_passive ? 1U : 0U, can->tx_fifo_free, can->refused, can->dropped, can->restricted_exits));
 
     // Bus-off restarts (fdcan.c): logged only when one happened, the UART is slow.
     static uint32_t reported_bus_off[CAN_COMMUNICATION_NETWORK_COUNT];
@@ -204,7 +204,7 @@ EAGLETRT_STATIC void prv_main_read_health(struct WheelHealth *health) {
     health->can_tx_fifo_free = can->tx_fifo_free;
     health->can_tx_fifo_size = can->tx_fifo_size;
     health->can_tx_refused = can->refused;
-    health->can_tx_unjams = can->unjams;
+    health->can_tx_dropped = can->dropped;
     health->can_restricted = can->restricted_exits;
     health->frame_max_us = dma2d_get_queue_stats()->frames.max_us;
     health->dma2d_errors = dma2d_get_error_count();
