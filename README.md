@@ -48,13 +48,19 @@ Board names are in the table at the top of `flash-monitor-api.c`.
 The modes are moved by the inputs (`input-router-api.c` binds each state, `prv_scheduler_api_on_request`
 turns the requests into transitions): the menu combo (top left + top right held 1 s) opens the menu
 from IDLE, DEBUG and the screen saver; in the menu the center knob moves, top right selects and top
-left goes back. MISSION, CALIBRATIONS and SCREEN SAVER are locked unless `EcuFsm` reports IDLE (an
-ECU silent for 600 ms counts as unknown, so locked).
+left goes back. MISSION, CALIBRATIONS and SCREEN SAVER are locked unless `EcuFsm.kraken_status` is
+IDLE (an ECU silent for 600 ms counts as unknown, so locked).
+
+Nothing goes to the car before the ECU has reported its mission (`EcuFsm.mission`): INIT keeps the
+logo, and `SteeringWheelFsm` and `SteeringWheelButtonStatus` stay off the bus until then;
+`SteeringWheelFsm.mission` then echoes the ECU's mission (no mission page yet). `ControlMapsSet`
+waits for the ECU's `ControlMaps`, whose values the wheel takes as its own starting maps; the
+dashboard always shows the maps the ECU reports.
 
 ```mermaid
 stateDiagram-v2
     [*] --> INIT
-    INIT --> IDLE: POST ok + 1 s of logo
+    INIT --> IDLE: POST ok + 1 s of logo + ECU mission reported
     IDLE --> MENU: menu combo
     MENU --> IDLE: EXIT / back
     MENU --> DEBUG: DEBUG INFO
@@ -69,14 +75,14 @@ stateDiagram-v2
 
 | State | What happens | `SteeringWheelFsm.status` |
 |---|---|---|
-| `INIT` | power-on self test (once, before the first task), then the logo for 1 s | `INIT` |
-| `IDLE` | main page: driver dashboard, or the AS page while the ECU runs an autonomous mission (driver controls, PTT and TS-on ignored then) | `IDLE` |
-| `MENU` | menu page; knob and top buttons navigate, driver controls ignored | `IDLE` |
-| `DEBUG` | 13 debug tabs (HV ... SW, WHEEL), bottom paddles cycle them; every driver control still works | `IDLE` |
-| `CALIBRATION` | placeholder page; top left goes back to the menu | `IDLE` |
-| `SCREEN_SAVER` | logo only; every input ignored but the menu combo | `IDLE` |
+| `INIT` | power-on self test (once, before the first task), then the logo for at least 1 s and until the ECU has reported its mission | `INIT` |
+| `IDLE` | main page: driver dashboard, or the AS page while the ECU's mission is not MANUAL (driver controls, PTT and TS-on ignored then) | `IDLE` |
+| `MENU` | menu page; knob and top buttons navigate, driver controls ignored | `MENU` |
+| `DEBUG` | 13 debug tabs (HV ... SW, WHEEL), bottom paddles cycle them; every driver control still works | `DEBUG` |
+| `CALIBRATION` | placeholder page; top left goes back to the menu | `CALIBRATION` |
+| `SCREEN_SAVER` | logo only; every input ignored but the menu combo | `SCREEN_SAVER` |
 | `FLASH` | another board is being flashed: logo, "FLASHING" and the board's name on screen; inputs ignored; `SteeringWheelFsm` is the only frame the wheel sends | `FLASH` |
-| `ERROR` | terminal: the last frame stays on screen, CAN keeps reporting the state | `ERROR` |
+| `ERROR` | terminal: the last frame stays on screen, CAN keeps reporting the state | `FATAL` |
 
 ### Timeouts
 
@@ -84,8 +90,8 @@ Every timeout of the wheel (flash traffic silence, long presses, the combo windo
 staleness and acks) comes from one static pool in `timeout-api.c`: a module creates its timeouts at
 init and gets ids back (`timeout_api_create/start/stop`), expiry callbacks run from the scheduler's
 main loop with the context given at creation. It is built on libtimebase watchdogs, but nothing
-else includes libtimebase's watchdog headers. Size: `TIMEOUT_MAX_COUNT` (20, at most libtimebase's
-`WATCHDOGS_MAX_COUNT`); a `static_assert` in `scheduler-api.c` checks the wheel's total.
+else includes libtimebase's watchdog headers. Size: `TIMEOUT_MAX_COUNT` (at most libtimebase's
+`WATCHDOGS_MAX_COUNT`, both 80 in `platformio.ini`); a `static_assert` in `scheduler-api.c` checks the wheel's total.
 
 ### Inputs
 
@@ -166,7 +172,8 @@ content changes) and CAN frames can be injected:
 | `t` (hold) | TS-on |
 | `r`, `f` (hold) | top buttons: REPEAT / OK driver actions, BACK / SELECT in the menu; both together, held 1 s: menu combo |
 | `b`, `n` | bottom paddles (DEBUG: previous / next tab) |
-| `1` | next vehicle status of the simulated ECU (it sends `EcuFsm` every 200 ms; only IDLE unlocks the menu) |
+| `1` | next kraken status of the simulated ECU (it sends `EcuFsm` and `ControlMaps` every 200 ms; only IDLE unlocks the menu) |
+| `5` | next mission of the simulated ECU (anything but MANUAL shows the AS page) |
 | `2` | inject one step of telemetry (SoC, temperatures, laps) |
 | `p` | toggle a continuous telemetry feed |
 | `3` | toggle flashing traffic of another board (FLASH page, wheel muted) |

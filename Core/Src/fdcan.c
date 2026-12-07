@@ -57,20 +57,56 @@ static volatile uint32_t prv_fdcan_bus_off_count[CAN_COMMUNICATION_NETWORK_COUNT
 static bool prv_fdcan_filter_overflow;
 
 /*!
- * \brief Consecutive frames refused by a full Tx FIFO after which the pending
- *     requests are cancelled: about 1 s of the wheel's own traffic.
+ * \brief Age after which a frame still waiting in the Tx FIFO is dropped.
+ *
+ * \details With automatic retransmission a frame nobody acknowledges is
+ *     retried forever and the FIFO behind it stops. Five periods of the
+ *     fastest frame (control maps, 20 ms): by then a newer copy is queued,
+ *     while a healthy frame leaves within about a millisecond.
  */
-#define FDCAN_TX_STUCK_REFUSALS (50U)
+#define FDCAN_TX_MAX_AGE_MS (100U)
+
+/*!
+ * \brief Tx FIFO elements tracked (TXBRP has one bit per element, 32 at most).
+ */
+#define FDCAN_TX_ELEMENTS (32U)
 
 /*!
  * \brief Transmit-side counters per network (primary, secondary), see fdcan_get_tx_diagnostics.
  */
 struct FdcanTxCounters {
-    uint32_t refused;          /*!< Frames the Tx FIFO refused (full) since boot */
-    uint32_t unjams;           /*!< Times every pending request was cancelled */
-    uint32_t restricted_exits; /*!< Times restricted operation mode was left */
-    uint32_t refused_in_a_row; /*!< Refusals since the last accepted frame */
+    uint32_t refused;                      /*!< Frames the Tx FIFO refused (full) since boot */
+    uint32_t dropped;                      /*!< Frames dropped for being older than FDCAN_TX_MAX_AGE_MS */
+    uint32_t restricted_exits;             /*!< Times restricted operation mode was left */
+    uint32_t queued_at[FDCAN_TX_ELEMENTS]; /*!< HAL_GetTick() when each Tx FIFO element was filled */
 };
+
+/*!
+ * \brief Cancel the pending frames older than FDCAN_TX_MAX_AGE_MS.
+ *
+ * \details A frame being transmitted is cancelled once its current attempt
+ *     fails; the FIFO then moves on to the next one.
+ *
+ * \param hfdcan Peripheral.
+ * \param tx Its counters.
+ * \param now HAL_GetTick().
+ */
+static void prv_fdcan_drop_stale(FDCAN_HandleTypeDef *hfdcan, struct FdcanTxCounters *tx, uint32_t now) {
+    const uint32_t pending = hfdcan->Instance->TXBRP;
+    uint32_t stale = 0U;
+    for (uint32_t i = 0U; i < FDCAN_TX_ELEMENTS; i++) {
+        // Unsigned difference: correct across the tick wrapping.
+        if ((pending & (1UL << i)) != 0U && (now - tx->queued_at[i]) >= FDCAN_TX_MAX_AGE_MS) {
+            stale |= 1UL << i;
+        }
+    }
+    // Already-cancelled requests stay in TXBRP until their attempt ends: count each frame once.
+    const uint32_t newly = stale & ~hfdcan->Instance->TXBCR;
+    if (newly != 0U) {
+        EAGLETRT_API_UNUSED(HAL_FDCAN_AbortTxRequest(hfdcan, newly));
+        tx->dropped += (uint32_t)__builtin_popcount(newly);
+    }
+}
 
 static struct FdcanTxCounters prv_fdcan_tx[CAN_COMMUNICATION_NETWORK_COUNT];
 
@@ -164,19 +200,15 @@ static enum CanCommunicationReturnCode prv_fdcan_send(FDCAN_HandleTypeDef *hfdca
         tx->restricted_exits++;
     }
 
+    // shortcut: stale frames are only looked for when a new one is sent; the wheel sends every 20 ms.
+    const uint32_t now = HAL_GetTick();
+    prv_fdcan_drop_stale(hfdcan, tx, now);
+
     if (HAL_FDCAN_AddMessageToTxFifoQ(hfdcan, &header, frame->data) != HAL_OK) {
         tx->refused++;
-        // A FIFO that stays full holds requests that never complete (nobody
-        // acknowledges with automatic retransmission on, or ES0491 2.22.3 in
-        // DAR mode): cancel them all, the next periodic frames replace them.
-        if (++tx->refused_in_a_row >= FDCAN_TX_STUCK_REFUSALS) {
-            EAGLETRT_API_UNUSED(HAL_FDCAN_AbortTxRequest(hfdcan, hfdcan->Instance->TXBRP));
-            tx->unjams++;
-            tx->refused_in_a_row = 0U;
-        }
         return CAN_COMMUNICATION_RC_TRANSMISSION_ERROR;
     }
-    tx->refused_in_a_row = 0U;
+    tx->queued_at[__builtin_ctz(HAL_FDCAN_GetLatestTxFifoQRequestBuffer(hfdcan))] = now;
     return CAN_COMMUNICATION_RC_OK;
 }
 
@@ -506,7 +538,7 @@ void fdcan_get_tx_diagnostics(enum CanCommunicationNetwork network, struct Fdcan
         .tx_fifo_free = (instance->TXFQS & FDCAN_TXFQS_TFFL_Msk) >> FDCAN_TXFQS_TFFL_Pos,
         .tx_fifo_size = handle->Init.TxFifoQueueElmtsNbr,
         .refused = prv_fdcan_tx[index].refused,
-        .unjams = prv_fdcan_tx[index].unjams,
+        .dropped = prv_fdcan_tx[index].dropped,
         .restricted_exits = prv_fdcan_tx[index].restricted_exits,
         .bus_offs = prv_fdcan_bus_off_count[index],
     };

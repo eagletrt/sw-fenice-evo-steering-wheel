@@ -77,6 +77,7 @@ enum DebugTab : uint8_t {
  */
 enum DebugElementKind : uint8_t {
     DEBUG_ELEMENT_CELL,         /*!< Caption over a value: 1 slot */
+    DEBUG_ELEMENT_CELL_SUB,     /*!< Caption over a value over a small grey line: 2 slots (value, line) */
     DEBUG_ELEMENT_QUAD,         /*!< Title, then 2 x 2 sub-label + value (FL FR / RL RR): 4 slots */
     DEBUG_ELEMENT_COLUMNS,      /*!< Title, then 4 columns of sub-label + value: 4 slots */
     DEBUG_ELEMENT_STRIP,        /*!< Caption on the left, \c count values in a row: \c count slots */
@@ -112,6 +113,8 @@ struct DebugElement {
 #define DEBUG_CELL(X, Y, W, H, CAPTION, SLOT, SIZE) { .kind = DEBUG_ELEMENT_CELL, .rect = { (X), (Y), (W), (H) }, .caption = (CAPTION), .slot = (SLOT), .value_size = (SIZE) }
 /*! \brief A CELL of the 4 x 4 grid with a 32 px value. */
 #define DEBUG_GRID_CELL(COLUMN, ROW, CAPTION, SLOT) DEBUG_CELL(DEBUG_GRID_X(COLUMN), DEBUG_GRID_Y(ROW), DEBUG_GRID_W, DEBUG_GRID_H, CAPTION, SLOT, 32U)
+/*! \brief A CELL_SUB of the 4 x 4 grid: 32 px value, 14 px line under it. */
+#define DEBUG_GRID_CELL_SUB(COLUMN, ROW, CAPTION, SLOT) { .kind = DEBUG_ELEMENT_CELL_SUB, .rect = { DEBUG_GRID_X(COLUMN), DEBUG_GRID_Y(ROW), DEBUG_GRID_W, DEBUG_GRID_H }, .caption = (CAPTION), .slot = (SLOT), .value_size = 32U }
 /*! \brief A QUAD: LABEL_Y and PITCH from the Figma panel (52 / 89 for 28 px values, 55 / 89 for 24 px, 46 / 71 in 174 px panels). */
 #define DEBUG_QUAD(X, Y, W, H, CAPTION, LABELS, SLOT, SIZE, LABEL_Y, PITCH) { .kind = DEBUG_ELEMENT_QUAD, .rect = { (X), (Y), (W), (H) }, .caption = (CAPTION), .labels = (LABELS), .slot = (SLOT), .value_size = (SIZE), .label_y = (LABEL_Y), .pitch = (PITCH) }
 /*! \brief A STATUS_ROW. */

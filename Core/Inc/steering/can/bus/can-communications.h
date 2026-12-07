@@ -109,7 +109,7 @@ typedef enum CanCommunicationReturnCode (*can_communications_send_callback)(cons
  *
  *     \code
  *     static enum CanCommunicationReturnCode primary_on_receive(const struct CanCommunicationFrame *frame) {
- *         union CanPrimaryMessages decoded;
+ *         union CanPrimaryMessage decoded;
  *         if (can_primary_api_deserialize_from_id(frame->id, frame->data, &decoded) < 0) {
  *             return CAN_COMMUNICATION_RC_RECEIVE_HANDLER_ERROR;
  *         }

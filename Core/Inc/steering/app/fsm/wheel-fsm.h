@@ -60,12 +60,18 @@ enum WheelFsmState : uint8_t {
 typedef void (*wheel_fsm_mode_callback)(void);
 
 /*!
+ * \brief A condition the FSM asks the application about.
+ */
+typedef bool (*wheel_fsm_condition_callback)(void);
+
+/*!
  * \brief Hooks and init data handed to the wheel FSM.
  */
 struct WheelFsmConfig {
-    struct PostInitData *post;           /*!< Required: handed to the POST by INIT, must outlive the FSM */
-    wheel_fsm_mode_callback enter_flash; /*!< Required: any mode -> FLASH, silence everything but the FSM status */
-    wheel_fsm_mode_callback leave_flash; /*!< Required: FLASH -> the interrupted mode, undo enter_flash */
+    struct PostInitData *post;                  /*!< Required: handed to the POST by INIT, must outlive the FSM */
+    wheel_fsm_mode_callback enter_flash;        /*!< Required: any mode -> FLASH, silence everything but the FSM status */
+    wheel_fsm_mode_callback leave_flash;        /*!< Required: FLASH -> the interrupted mode, undo enter_flash */
+    wheel_fsm_condition_callback mission_known; /*!< Required: the ECU has reported its mission (INIT waits for it, D57) */
 };
 
 /*!

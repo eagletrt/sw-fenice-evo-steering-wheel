@@ -69,13 +69,12 @@ const char *wheel_fsm_api_get_state_name(enum WheelFsmState state);
 /*!
  * \brief Map a wheel state onto the status signal of SteeringWheelFsm.
  *
- * \details libcan has no value for most wheel modes yet: everything that is
- *     not INIT, FLASH or ERROR is reported as IDLE.
+ * \details One libcan value per mode; ERROR is reported as FATAL.
  *
  * \param state The wheel state.
  *
- * \return The matching CanPrimarySteeringwheelfsmStatus value.
+ * \return The matching CanPrimarySteeringWheelStatus value.
  */
-enum CanPrimarySteeringwheelfsmStatus wheel_fsm_api_get_can_status(enum WheelFsmState state);
+enum CanPrimarySteeringWheelStatus wheel_fsm_api_get_can_status(enum WheelFsmState state);
 
 #endif // WHEEL_FSM_API_H

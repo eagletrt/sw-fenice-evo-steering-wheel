@@ -9,6 +9,8 @@
 
 #include "ui/data/ui-data-api.h"
 #include "vehicle/shutdown/shutdown-api.h"
+
+#include "can-primary.h"
 #include "eagletrt-api.h"
 #include "eagletrt.h"
 
@@ -17,7 +19,7 @@
 
 // The ECU state is unknown and every CAN value stale until their first frame (A4).
 EAGLETRT_STATIC struct UIData ui_data = {
-    .vehicle_state = UI_DATA_VEHICLE_STATE_COUNT,
+    .ecu_state = UI_DATA_ECU_UNKNOWN,
     .stale = UI_DATA_STALE_ALL,
 };
 
@@ -41,6 +43,44 @@ EAGLETRT_STATIC const enum UIDataSource ui_data_shutdown_sources[SHUTDOWN_NODE_C
     [SHUTDOWN_NODE_TSMS] = UI_DATA_SOURCE_PIPO_SHUTDOWN,
     [SHUTDOWN_NODE_SD_END] = UI_DATA_SOURCE_SHUTDOWN,
 };
+
+/*!
+ * \brief Name and level of one ECU state.
+ */
+struct UIDataEcuState {
+    const char *name;
+    enum UIDataLevel level;
+};
+
+// clang-format off
+EAGLETRT_STATIC const struct UIDataEcuState ui_data_ecu_states[] = {
+    [CAN_PRIMARY_KRAKEN_STATUS_INIT]                           = { "INIT",        UI_DATA_LEVEL_MUTED },
+    [CAN_PRIMARY_KRAKEN_STATUS_FATAL]                          = { "FATAL",       UI_DATA_LEVEL_ERROR },
+    [CAN_PRIMARY_KRAKEN_STATUS_IDLE]                           = { "IDLE",        UI_DATA_LEVEL_NEUTRAL },
+    [CAN_PRIMARY_KRAKEN_STATUS_FLASH]                          = { "FLASH",       UI_DATA_LEVEL_WARNING },
+    [CAN_PRIMARY_KRAKEN_STATUS_PAUSE]                          = { "PAUSE",       UI_DATA_LEVEL_NEUTRAL },
+    [CAN_PRIMARY_KRAKEN_STATUS_MANUAL_WAIT_TS_PRECHARGE]       = { "PRECHARGE",   UI_DATA_LEVEL_WARNING },
+    [CAN_PRIMARY_KRAKEN_STATUS_AS_OFF]                         = { "AS OFF",      UI_DATA_LEVEL_NEUTRAL },
+    [CAN_PRIMARY_KRAKEN_STATUS_WAIT_DRIVER]                    = { "WAIT DRIVER", UI_DATA_LEVEL_WARNING },
+    [CAN_PRIMARY_KRAKEN_STATUS_MANUAL_WAIT_TS_DISCHARGE]       = { "DISCHARGE",   UI_DATA_LEVEL_WARNING },
+    [CAN_PRIMARY_KRAKEN_STATUS_MANUAL_WAIT_INV_ENABLE]         = { "INV ON",      UI_DATA_LEVEL_WARNING },
+    [CAN_PRIMARY_KRAKEN_STATUS_DRIVING]                        = { "DRIVING",     UI_DATA_LEVEL_OK },
+    [CAN_PRIMARY_KRAKEN_STATUS_MANUAL_WAIT_INV_DISABLE]        = { "INV OFF",     UI_DATA_LEVEL_WARNING },
+    [CAN_PRIMARY_KRAKEN_STATUS_AS_OFF_WAIT_TS_PRECHARGE]       = { "PRECHARGE",   UI_DATA_LEVEL_WARNING },
+    [CAN_PRIMARY_KRAKEN_STATUS_AS_READY]                       = { "AS READY",    UI_DATA_LEVEL_WARNING },
+    [CAN_PRIMARY_KRAKEN_STATUS_AS_READY_WAIT_INV_ENABLE]       = { "INV ON",      UI_DATA_LEVEL_WARNING },
+    [CAN_PRIMARY_KRAKEN_STATUS_AS_EMERGENCY]                   = { "AS EMERG.",   UI_DATA_LEVEL_ERROR },
+    [CAN_PRIMARY_KRAKEN_STATUS_AS_R2D]                         = { "AS R2D",      UI_DATA_LEVEL_WARNING },
+    [CAN_PRIMARY_KRAKEN_STATUS_AS_DRIVING]                     = { "AS DRIVING",  UI_DATA_LEVEL_OK },
+    [CAN_PRIMARY_KRAKEN_STATUS_AS_FINISHED]                    = { "AS FINISHED", UI_DATA_LEVEL_AS },
+    [CAN_PRIMARY_KRAKEN_STATUS_AS_OFF_WAIT_TS_DISCHARGE]       = { "DISCHARGE",   UI_DATA_LEVEL_WARNING },
+    [CAN_PRIMARY_KRAKEN_STATUS_AS_READY_WAIT_INV_DISABLE]      = { "INV OFF",     UI_DATA_LEVEL_WARNING },
+    [CAN_PRIMARY_KRAKEN_STATUS_AS_FINISHED_WAIT_INV_DISABLE]   = { "INV OFF",     UI_DATA_LEVEL_AS },
+    [CAN_PRIMARY_KRAKEN_STATUS_AS_FINISHED_WAIT_TS_DISCHARGE]  = { "DISCHARGE",   UI_DATA_LEVEL_AS },
+    [CAN_PRIMARY_KRAKEN_STATUS_AS_EMERGENCY_WAIT_INV_DISABLE]  = { "INV OFF",     UI_DATA_LEVEL_ERROR },
+    [CAN_PRIMARY_KRAKEN_STATUS_AS_EMERGENCY_WAIT_TS_DISCHARGE] = { "DISCHARGE",   UI_DATA_LEVEL_ERROR },
+};
+// clang-format on
 
 struct UIData *ui_data_api_get(void) {
     return &ui_data;
@@ -99,4 +139,12 @@ bool ui_data_api_shutdown(const struct UIData *ui_data, struct ShutdownChain *ch
         available |= ((ui_data->stale & UI_DATA_STALE_BIT(ui_data_shutdown_sources[node])) != 0U) ? 0U : SHUTDOWN_NODE_BIT(node);
     }
     return shutdown_api_evaluate(ui_data->shutdown_v, available, chain);
+}
+
+const char *ui_data_api_ecu_state_name(uint8_t ecu_state, enum UIDataLevel *level) {
+    const bool known = ecu_state < (sizeof(ui_data_ecu_states) / sizeof(ui_data_ecu_states[0])) && ui_data_ecu_states[ecu_state].name != NULL;
+    if (level != NULL) {
+        *level = known ? ui_data_ecu_states[ecu_state].level : UI_DATA_LEVEL_NEUTRAL;
+    }
+    return known ? ui_data_ecu_states[ecu_state].name : "----";
 }

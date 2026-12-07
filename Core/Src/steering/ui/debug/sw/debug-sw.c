@@ -11,6 +11,7 @@
  *     MISMATCH (red) when its libcan version differs from the wheel's.
  */
 
+#include "ui/data/ui-data-api.h"
 #include "ui/debug/debug-api.h"
 #include "ui/debug/debug-tabs.h"
 
@@ -46,7 +47,7 @@ EAGLETRT_STATIC const struct DebugElement debug_sw_elements[] = {
 
 /*! \brief The message telling each board's state (its staleness = OFFLINE). */
 EAGLETRT_STATIC const enum UIDataSource debug_sw_sources[UI_DATA_BOARD_COUNT] = {
-    [UI_DATA_BOARD_ECU] = UI_DATA_SOURCE_COUNT, // EcuFsm: the router's ECU timeout (vehicle_state unknown)
+    [UI_DATA_BOARD_ECU] = UI_DATA_SOURCE_COUNT, // EcuFsm: the router's ECU timeout (ecu_state unknown)
     [UI_DATA_BOARD_PEDALS] = UI_DATA_SOURCE_PEDALS_STATUS,
     [UI_DATA_BOARD_PIPO] = UI_DATA_SOURCE_PIPO_STATUS,
     [UI_DATA_BOARD_PORCHETTO] = UI_DATA_SOURCE_LV_STATUS,
@@ -60,31 +61,46 @@ EAGLETRT_STATIC const enum UIDataSource debug_sw_sources[UI_DATA_BOARD_COUNT] = 
 };
 // clang-format on
 
-/*! \brief EcuFsm vehicle status names (libcan VehicleStatus order, no '_' in the font). */
-EAGLETRT_STATIC const char *const debug_sw_ecu_states[] = { "INIT", "IDLE", "PRECHARGE", "TSON", "DISCHARGE", "ASOFF", "AS READY", "AS DRIVING", "ERROR", "R2D", "AS R2D", "AS FINISHED", "AS EMERGENCY" };
-/*! \brief TsacStatus mainboard names (libcan TsacMainboardStatus order). */
-EAGLETRT_STATIC const char *const debug_sw_tsac_states[] = { "INIT", "IDLE", "ERROR", "FLASH", "BALANCING", "AIRN CHECK", "PRECHARGE", "AIRP CHECK", "TS ON" };
+/*! \brief TsacStatus mainboard names (libcan TsacMainboardStatus order, no '_' in the font). */
+EAGLETRT_STATIC const char *const debug_sw_tsac_states[] = { "INIT", "IDLE", "WAIT OK", "AIRN CHECK", "PRECHARGE", "AIRP CHECK", "TS ON", "DISCHARGE", "BAL READ", "BAL DISCHARGE", "FLASH", "FATAL" };
 /*! \brief TelemetryFsm names (libcan TelemetryStatus order). */
-EAGLETRT_STATIC const char *const debug_sw_telemetry_states[] = { "INIT", "IDLE", "SETUP RUN", "RUN", "ERROR" };
-/*! \brief Every other board's FSM (INIT, IDLE, ERROR, FLASH). */
-EAGLETRT_STATIC const char *const debug_sw_states[] = { "INIT", "IDLE", "ERROR", "FLASH" };
+EAGLETRT_STATIC const char *const debug_sw_telemetry_states[] = { "INIT", "IDLE", "SETUP RUN", "RUN", "FATAL" };
+/*! \brief This wheel's SteeringWheelFsm names (libcan SteeringWheelStatus order). */
+EAGLETRT_STATIC const char *const debug_sw_wheel_states[] = { "INIT", "IDLE", "MENU", "CALIBRATION", "SCREEN SAVER", "DEBUG", "FATAL", "FLASH" };
+/*! \brief Every other board's FSM (INIT, IDLE, FATAL, FLASH). */
+EAGLETRT_STATIC const char *const debug_sw_states[] = { "INIT", "IDLE", "FATAL", "FLASH" };
 
 /*!
- * \brief A board's state name and colour (ERROR red, FLASH yellow, else green).
+ * \brief A board's state name and colour (FATAL red, FLASH yellow, else green;
+ *     the ECU as on the dashboard).
  */
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 EAGLETRT_STATIC void prv_debug_sw_state(struct DebugHandler *handler, uint8_t slot, enum UIDataBoard board, uint8_t status) {
+    if (board == UI_DATA_BOARD_ECU) {
+        enum UIDataLevel level = UI_DATA_LEVEL_NEUTRAL;
+        const char *name = ui_data_api_ecu_state_name(status, &level);
+        static const uint32_t colors[] = {
+            [UI_DATA_LEVEL_NEUTRAL] = DEBUG_COLOR_OK,
+            [UI_DATA_LEVEL_MUTED] = DEBUG_COLOR_OK,
+            [UI_DATA_LEVEL_OK] = DEBUG_COLOR_OK,
+            [UI_DATA_LEVEL_WARNING] = DEBUG_COLOR_WARNING,
+            [UI_DATA_LEVEL_ERROR] = DEBUG_COLOR_ERROR,
+            [UI_DATA_LEVEL_AS] = DEBUG_COLOR_AS,
+        };
+        debug_api_text(handler, slot, colors[level], "%s", name);
+        return;
+    }
     const char *const *names = debug_sw_states;
     size_t count = sizeof(debug_sw_states) / sizeof(debug_sw_states[0]);
-    if (board == UI_DATA_BOARD_ECU) {
-        names = debug_sw_ecu_states;
-        count = sizeof(debug_sw_ecu_states) / sizeof(debug_sw_ecu_states[0]);
-    } else if (board == UI_DATA_BOARD_TELEMETRY) {
+    if (board == UI_DATA_BOARD_TELEMETRY) {
         names = debug_sw_telemetry_states;
         count = sizeof(debug_sw_telemetry_states) / sizeof(debug_sw_telemetry_states[0]);
     } else if (board == UI_DATA_BOARD_TSAC) {
         names = debug_sw_tsac_states;
         count = sizeof(debug_sw_tsac_states) / sizeof(debug_sw_tsac_states[0]);
+    } else if (board == UI_DATA_BOARD_STEERING_WHEEL) {
+        names = debug_sw_wheel_states;
+        count = sizeof(debug_sw_wheel_states) / sizeof(debug_sw_wheel_states[0]);
     }
     if (status >= count) {
         debug_api_text(handler, slot, DEBUG_COLOR_WARNING, "%" PRIu8, status);
@@ -92,7 +108,7 @@ EAGLETRT_STATIC void prv_debug_sw_state(struct DebugHandler *handler, uint8_t sl
     }
     const char *name = names[status];
     uint32_t argb = DEBUG_COLOR_OK;
-    if (strcmp(name, "ERROR") == 0 || strcmp(name, "AS EMERGENCY") == 0) {
+    if (strcmp(name, "FATAL") == 0) {
         argb = DEBUG_COLOR_ERROR;
     } else if (strcmp(name, "FLASH") == 0) {
         argb = DEBUG_COLOR_WARNING;
@@ -119,7 +135,7 @@ EAGLETRT_STATIC void prv_debug_sw_sync(struct DebugHandler *handler, const struc
 
         bool offline = false;
         if (board == UI_DATA_BOARD_ECU) {
-            offline = ui->vehicle_state == UI_DATA_VEHICLE_STATE_COUNT;
+            offline = ui->ecu_state == UI_DATA_ECU_UNKNOWN;
         } else if (board != UI_DATA_BOARD_STEERING_WHEEL) {
             offline = debug_api_stale(ui, debug_sw_sources[board]);
         }

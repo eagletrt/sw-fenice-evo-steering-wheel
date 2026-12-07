@@ -15,7 +15,7 @@
 
 enum DebugPipoSlot : uint8_t {
     DEBUG_PIPO_INPUT,
-    DEBUG_PIPO_CHARGER,
+    DEBUG_PIPO_CORVI,
     DEBUG_PIPO_LINES, /*!< Status, current for each line, then the total */
     DEBUG_PIPO_TOTAL = DEBUG_PIPO_LINES + (2U * UI_DATA_PIPO_LINE_COUNT),
 };
@@ -26,7 +26,7 @@ enum DebugPipoSlot : uint8_t {
 // clang-format off
 EAGLETRT_STATIC const struct DebugElement debug_pipo_elements[] = {
     DEBUG_CELL(  1U, 57U, 398U, 94U, "INPUT LV BATTERY", DEBUG_PIPO_INPUT, 32U),
-    DEBUG_CELL(401U, 57U, 398U, 94U, "INPUT CHARGER", DEBUG_PIPO_CHARGER, 32U),
+    DEBUG_CELL(401U, 57U, 398U, 94U, "INPUT CORVI", DEBUG_PIPO_CORVI, 32U),
     DEBUG_PIPO_LINE(UI_DATA_PIPO_LINE_TELEMETRY, "TELEMETRY"),
     DEBUG_PIPO_LINE(UI_DATA_PIPO_LINE_POWERTRAIN, "POWERTRAIN"),
     DEBUG_PIPO_LINE(UI_DATA_PIPO_LINE_LIGHTS, "LIGHTS"),
@@ -60,7 +60,7 @@ EAGLETRT_STATIC const enum UIDataSource debug_pipo_sources[UI_DATA_PIPO_LINE_COU
 EAGLETRT_STATIC void prv_debug_pipo_sync(struct DebugHandler *handler, const struct UIData *ui) {
     const bool supply_stale = debug_api_stale(ui, UI_DATA_SOURCE_PIPO_SUPPLY);
     debug_api_number(handler, DEBUG_PIPO_INPUT, supply_stale, ui->lv.input_v, 1U, " V");
-    debug_api_number(handler, DEBUG_PIPO_CHARGER, debug_api_stale(ui, UI_DATA_SOURCE_PIPO_CHARGER), ui->lv.charger_v, 1U, " V");
+    debug_api_number(handler, DEBUG_PIPO_CORVI, supply_stale, ui->lv.corvi_v, 1U, " V");
 
     const bool fuses_stale = debug_api_stale(ui, UI_DATA_SOURCE_PIPO_FUSES);
     for (uint8_t line = 0U; line < UI_DATA_PIPO_LINE_COUNT; line++) {

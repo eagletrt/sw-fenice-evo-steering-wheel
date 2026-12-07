@@ -8,7 +8,9 @@
  */
 
 #include "unity.h"
+#include "can-primary.h"
 #include "ui/dashboard/dashboard-api.h"
+#include "ui/data/ui-data-api.h"
 #include "vehicle/shutdown/shutdown-api.h"
 #include "font-api.h"
 #include "raster-fonts.h"
@@ -43,7 +45,7 @@ static uint32_t prv_fill(enum DashboardFieldId field) {
 /* A plausible driving snapshot, every source fresh. */
 static void prv_driving(void) {
     memset(&ui, 0, sizeof(ui));
-    ui.vehicle_state = UI_DATA_VEHICLE_STATE_DRIVE;
+    ui.ecu_state = CAN_PRIMARY_KRAKEN_STATUS_DRIVING;
     ui.soc = 69U;
     ui.hv_temp = 41;
     ui.lv_soc = 82U;
@@ -127,7 +129,7 @@ void test_dashboard_label_and_value_share_their_cell(void) {
 void test_dashboard_shows_a_driving_snapshot(void) {
     prv_sync();
     TEST_ASSERT_EQUAL_STRING("MANUAL", prv_text(DASHBOARD_FIELD_MISSION));
-    TEST_ASSERT_EQUAL_STRING("DRIVE", prv_text(DASHBOARD_FIELD_STATE));
+    TEST_ASSERT_EQUAL_STRING("DRIVING", prv_text(DASHBOARD_FIELD_STATE));
     TEST_ASSERT_EQUAL_HEX32(DASHBOARD_COLOR_ALL_OK, prv_text_color(DASHBOARD_FIELD_STATE));
     TEST_ASSERT_EQUAL_STRING("LAP 7", prv_text(DASHBOARD_FIELD_LAP_LABEL));
     TEST_ASSERT_EQUAL_STRING("-0.420", prv_text(DASHBOARD_FIELD_LAP_DELTA));
@@ -138,7 +140,7 @@ void test_dashboard_shows_a_driving_snapshot(void) {
     TEST_ASSERT_EQUAL_STRING("CLOSED", prv_text(DASHBOARD_FIELD_SHUTDOWN));
     TEST_ASSERT_EQUAL_STRING_MESSAGE("74°C", prv_text(DASHBOARD_FIELD_MOTOR), "MOTOR MAX is the hottest of the four");
     TEST_ASSERT_EQUAL_STRING("52°C", prv_text(DASHBOARD_FIELD_INVERTER));
-    TEST_ASSERT_EQUAL_STRING_MESSAGE("--", prv_text(DASHBOARD_FIELD_BRAKE_BIAS), "no brake bias on the bus yet");
+    TEST_ASSERT_EQUAL_STRING_MESSAGE("0%", prv_text(DASHBOARD_FIELD_BRAKE_BIAS), "BrakeBias from the pedals board");
     TEST_ASSERT_EQUAL_STRING("6", prv_text(DASHBOARD_FIELD_POWER));
     TEST_ASSERT_EQUAL_STRING("4", prv_text(DASHBOARD_FIELD_REGEN));
     TEST_ASSERT_EQUAL_STRING("3", prv_text(DASHBOARD_FIELD_TORQUE));
@@ -177,16 +179,95 @@ void test_dashboard_thresholds(void) {
 }
 
 void test_dashboard_state_names_and_colours(void) {
-    ui.vehicle_state = UI_DATA_VEHICLE_STATE_ERROR;
+    ui.ecu_state = CAN_PRIMARY_KRAKEN_STATUS_FATAL;
     prv_sync();
-    TEST_ASSERT_EQUAL_STRING("ERROR", prv_text(DASHBOARD_FIELD_STATE));
+    TEST_ASSERT_EQUAL_STRING("FATAL", prv_text(DASHBOARD_FIELD_STATE));
     TEST_ASSERT_EQUAL_HEX32(DASHBOARD_COLOR_ERROR, prv_text_color(DASHBOARD_FIELD_STATE));
-    ui.vehicle_state = UI_DATA_VEHICLE_STATE_IDLE;
+    ui.ecu_state = CAN_PRIMARY_KRAKEN_STATUS_IDLE;
     prv_sync();
     TEST_ASSERT_EQUAL_HEX32(DASHBOARD_COLOR_VALUE, prv_text_color(DASHBOARD_FIELD_STATE));
-    ui.vehicle_state = UI_DATA_VEHICLE_STATE_COUNT;
+    ui.ecu_state = UI_DATA_ECU_UNKNOWN;
     prv_sync();
     TEST_ASSERT_EQUAL_STRING_MESSAGE("----", prv_text(DASHBOARD_FIELD_STATE), "unknown ECU state");
+}
+
+void test_dashboard_wait_states_show_what_they_wait_for_in_their_branch_colour(void) {
+    ui.ecu_state = CAN_PRIMARY_KRAKEN_STATUS_MANUAL_WAIT_TS_PRECHARGE;
+    prv_sync();
+    TEST_ASSERT_EQUAL_STRING("PRECHARGE", prv_text(DASHBOARD_FIELD_STATE));
+    TEST_ASSERT_EQUAL_HEX32(DASHBOARD_COLOR_WARNING, prv_text_color(DASHBOARD_FIELD_STATE));
+    ui.ecu_state = CAN_PRIMARY_KRAKEN_STATUS_AS_FINISHED_WAIT_TS_DISCHARGE;
+    prv_sync();
+    TEST_ASSERT_EQUAL_STRING("DISCHARGE", prv_text(DASHBOARD_FIELD_STATE));
+    TEST_ASSERT_EQUAL_HEX32_MESSAGE(DASHBOARD_COLOR_PTT, prv_text_color(DASHBOARD_FIELD_STATE), "AS FINISHED branch: blue");
+    ui.ecu_state = CAN_PRIMARY_KRAKEN_STATUS_AS_EMERGENCY_WAIT_INV_DISABLE;
+    prv_sync();
+    TEST_ASSERT_EQUAL_STRING("INV OFF", prv_text(DASHBOARD_FIELD_STATE));
+    TEST_ASSERT_EQUAL_HEX32_MESSAGE(DASHBOARD_COLOR_ERROR, prv_text_color(DASHBOARD_FIELD_STATE), "AS EMERGENCY branch: red");
+}
+
+void test_dashboard_every_ecu_state_name_fits_the_cell(void) {
+    const struct BoxRectangle cell = dashboard.boxes[DASHBOARD_FIELD_STATE].rect;
+    for (uint8_t state = 0U; state <= (uint8_t)CAN_PRIMARY_KRAKEN_STATUS_AS_EMERGENCY_WAIT_TS_DISCHARGE; state++) {
+        const char *name = ui_data_api_ecu_state_name(state, NULL);
+        TEST_ASSERT_NOT_EQUAL_MESSAGE(0, strcmp(name, "----"), "Every kraken status has a name");
+        struct FontBounds bounds = { 0 };
+        TEST_ASSERT_EQUAL(RASTER_RC_OK, font_api_bounds(0U, 0U, FONT_ALIGN_LEFT, &font_inter, name, 40U, &bounds));
+        TEST_ASSERT_LESS_OR_EQUAL_UINT16_MESSAGE(cell.width - 16U, bounds.width, name);
+    }
+}
+
+void test_dashboard_microsectors_follow_the_sector_count(void) {
+    ui.sector_count = 4U;
+    ui.sector_status[0] = CAN_PRIMARY_SECTOR_STATUS_SLOW;
+    ui.sector_status[1] = CAN_PRIMARY_SECTOR_STATUS_FAST;
+    ui.sector_status[2] = CAN_PRIMARY_SECTOR_STATUS_BEST;
+    prv_sync();
+    const struct Box *first = &dashboard.boxes[DASHBOARD_FIELD_MICROSECTOR_FIRST];
+    TEST_ASSERT_EQUAL_UINT16_MESSAGE((214U - (3U * 2U)) / 4U, first->rect.width, "Four bars share the strip");
+    TEST_ASSERT_EQUAL_HEX32(DASHBOARD_COLOR_WARNING, first[0].color.argb);
+    TEST_ASSERT_EQUAL_HEX32(DASHBOARD_COLOR_ALL_OK, first[1].color.argb);
+    TEST_ASSERT_EQUAL_HEX32(DASHBOARD_COLOR_SECTOR_BEST, first[2].color.argb);
+    TEST_ASSERT_EQUAL_HEX32_MESSAGE(DASHBOARD_COLOR_SECTOR, first[3].color.argb, "Not driven yet: INVALID grey");
+    TEST_ASSERT_EQUAL_UINT16_MESSAGE(1U, first[4].rect.width, "The fifth bar is not in use");
+    TEST_ASSERT_EQUAL_HEX32(DASHBOARD_COLOR_CELL, first[4].color.argb);
+
+    prv_rendered();
+    ui.sector_count = 8U;
+    prv_sync();
+    TEST_ASSERT_TRUE_MESSAGE(dashboard.boxes[DASHBOARD_FIELD_LAP_STRIP].updated, "Bars moved: the strip is redrawn under them");
+    TEST_ASSERT_EQUAL_UINT16((214U - (7U * 2U)) / 8U, first->rect.width);
+
+    ui.stale = UI_DATA_STALE_BIT(UI_DATA_SOURCE_LAP);
+    prv_sync();
+    TEST_ASSERT_EQUAL_UINT16_MESSAGE(1U, first->rect.width, "No lap data: no bars");
+}
+
+void test_dashboard_shows_the_last_lap_time_while_flagged(void) {
+    ui.last_lap_ms = 81234U;
+    ui.last_lap_shown = 1U;
+    prv_sync();
+    TEST_ASSERT_EQUAL_STRING("1:21.234", prv_text(DASHBOARD_FIELD_LAP_DELTA));
+    TEST_ASSERT_EQUAL_HEX32(DASHBOARD_COLOR_VALUE, prv_text_color(DASHBOARD_FIELD_LAP_DELTA));
+    ui.last_lap_shown = 0U;
+    prv_sync();
+    TEST_ASSERT_EQUAL_STRING("-0.420", prv_text(DASHBOARD_FIELD_LAP_DELTA));
+}
+
+void test_dashboard_maps_are_the_ecus_and_dashes_when_stale(void) {
+    prv_sync();
+    TEST_ASSERT_EQUAL_STRING("6", prv_text(DASHBOARD_FIELD_POWER));
+    ui.stale = UI_DATA_STALE_BIT(UI_DATA_SOURCE_CONTROL_MAPS);
+    prv_sync();
+    TEST_ASSERT_EQUAL_STRING("--", prv_text(DASHBOARD_FIELD_POWER));
+    TEST_ASSERT_EQUAL_STRING("--", prv_text(DASHBOARD_FIELD_SLIP));
+    TEST_ASSERT_EQUAL_HEX32_MESSAGE(DASHBOARD_COLOR_VALUE, prv_text_color(DASHBOARD_FIELD_SLIP), "A stale slip is not green");
+}
+
+void test_dashboard_brake_bias_is_the_measured_one(void) {
+    ui.pedals.bias = 56.4F;
+    prv_sync();
+    TEST_ASSERT_EQUAL_STRING("56%", prv_text(DASHBOARD_FIELD_BRAKE_BIAS));
 }
 
 void test_dashboard_open_shutdown_turns_the_cell_red(void) {
@@ -340,6 +421,12 @@ int main(void) {
     RUN_TEST(test_dashboard_lap_delta_colours);
     RUN_TEST(test_dashboard_thresholds);
     RUN_TEST(test_dashboard_state_names_and_colours);
+    RUN_TEST(test_dashboard_wait_states_show_what_they_wait_for_in_their_branch_colour);
+    RUN_TEST(test_dashboard_every_ecu_state_name_fits_the_cell);
+    RUN_TEST(test_dashboard_microsectors_follow_the_sector_count);
+    RUN_TEST(test_dashboard_shows_the_last_lap_time_while_flagged);
+    RUN_TEST(test_dashboard_maps_are_the_ecus_and_dashes_when_stale);
+    RUN_TEST(test_dashboard_brake_bias_is_the_measured_one);
     RUN_TEST(test_dashboard_open_shutdown_turns_the_cell_red);
     RUN_TEST(test_dashboard_open_node_without_a_reading_shows_sd_end);
     RUN_TEST(test_dashboard_shutdown_agrees_with_the_chain_even_if_sd_end_reads_closed);

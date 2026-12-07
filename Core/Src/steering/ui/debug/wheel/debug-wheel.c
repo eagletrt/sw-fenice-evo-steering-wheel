@@ -27,7 +27,7 @@ enum DebugWheelSlot : uint8_t {
     DEBUG_WHEEL_BUS_OFFS,
     DEBUG_WHEEL_TX_FIFO_FREE,
     DEBUG_WHEEL_TX_REFUSED,
-    DEBUG_WHEEL_TX_UNJAMS,
+    DEBUG_WHEEL_TX_DROPPED,
     DEBUG_WHEEL_RESTRICTED,
     DEBUG_WHEEL_FPS,
     DEBUG_WHEEL_FRAME_MAX,
@@ -44,7 +44,7 @@ EAGLETRT_STATIC const struct DebugElement debug_wheel_elements[] = {
     DEBUG_GRID_CELL(0, 0, "CAN BUS", DEBUG_WHEEL_CAN_BUS),           DEBUG_GRID_CELL(1, 0, "TEC / REC", DEBUG_WHEEL_TEC_REC),
     DEBUG_GRID_CELL(2, 0, "LAST ERROR", DEBUG_WHEEL_LAST_ERROR),     DEBUG_GRID_CELL(3, 0, "BUS-OFFS", DEBUG_WHEEL_BUS_OFFS),
     DEBUG_GRID_CELL(0, 1, "TX FIFO FREE", DEBUG_WHEEL_TX_FIFO_FREE), DEBUG_GRID_CELL(1, 1, "TX REFUSED", DEBUG_WHEEL_TX_REFUSED),
-    DEBUG_GRID_CELL(2, 1, "TX UNJAMS", DEBUG_WHEEL_TX_UNJAMS),       DEBUG_GRID_CELL(3, 1, "RESTRICTED", DEBUG_WHEEL_RESTRICTED),
+    DEBUG_GRID_CELL(2, 1, "TX DROPPED", DEBUG_WHEEL_TX_DROPPED),     DEBUG_GRID_CELL(3, 1, "RESTRICTED", DEBUG_WHEEL_RESTRICTED),
     DEBUG_GRID_CELL(0, 2, "FPS", DEBUG_WHEEL_FPS),                   DEBUG_GRID_CELL(1, 2, "FRAME MAX", DEBUG_WHEEL_FRAME_MAX),
     DEBUG_GRID_CELL(2, 2, "RENDER CPU", DEBUG_WHEEL_RENDER_CPU),     DEBUG_GRID_CELL(3, 2, "DMA2D ERRORS", DEBUG_WHEEL_DMA2D_ERRORS),
     DEBUG_GRID_CELL(0, 3, "DROPPED RUNS", DEBUG_WHEEL_DROPPED_RUNS), DEBUG_GRID_CELL(1, 3, "INPUTS MAX", DEBUG_WHEEL_INPUTS_MAX),
@@ -83,7 +83,7 @@ EAGLETRT_STATIC void prv_debug_wheel_can(struct DebugHandler *handler, const str
     prv_debug_wheel_counter(handler, DEBUG_WHEEL_BUS_OFFS, health->can_bus_offs);
     debug_api_text(handler, DEBUG_WHEEL_TX_FIFO_FREE, (health->can_tx_fifo_free == 0U) ? DEBUG_COLOR_ERROR : DEBUG_COLOR_VALUE, "%" PRIu32 "/%" PRIu32, health->can_tx_fifo_free, health->can_tx_fifo_size);
     prv_debug_wheel_counter(handler, DEBUG_WHEEL_TX_REFUSED, health->can_tx_refused);
-    prv_debug_wheel_counter(handler, DEBUG_WHEEL_TX_UNJAMS, health->can_tx_unjams);
+    prv_debug_wheel_counter(handler, DEBUG_WHEEL_TX_DROPPED, health->can_tx_dropped);
     prv_debug_wheel_counter(handler, DEBUG_WHEEL_RESTRICTED, health->can_restricted);
 }
 

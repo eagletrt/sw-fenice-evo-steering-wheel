@@ -56,6 +56,8 @@ static uint32_t prv_cycles;
 static uint32_t prv_sent_ids[TEST_SCHEDULER_SENT_CAPACITY];
 static size_t prv_sent_count;
 static uint8_t prv_last_fsm_status;
+static uint8_t prv_last_fsm_mission;
+static struct CanPrimaryControlmapsset prv_last_maps;
 static uint8_t prv_last_driver_action[8];
 static size_t prv_driver_action_count;
 
@@ -72,8 +74,15 @@ static enum CanCommunicationReturnCode prv_capture_send(const struct CanCommunic
     if (prv_sent_count < TEST_SCHEDULER_SENT_CAPACITY) {
         prv_sent_ids[prv_sent_count++] = frame->id;
     }
-    if (frame->id == CAN_PRIMARY_MESSAGE_FRAME_ID_STEERINGWHEELFSM) {
-        prv_last_fsm_status = frame->data[0] & 0x07U; /* status: bits 0-2 */
+    union CanPrimaryMessage decoded;
+    uint8_t data[8];
+    memcpy(data, frame->data, sizeof(data));
+    if (frame->id == CAN_PRIMARY_MESSAGE_FRAME_ID_STEERINGWHEELFSM && can_primary_api_deserialize_from_id(CAN_PRIMARY_MESSAGE_FRAME_ID_STEERINGWHEELFSM, data, &decoded) >= 0) {
+        prv_last_fsm_status = (uint8_t)decoded.steeringwheelfsm.status;
+        prv_last_fsm_mission = (uint8_t)decoded.steeringwheelfsm.mission;
+    }
+    if (frame->id == CAN_PRIMARY_MESSAGE_FRAME_ID_CONTROLMAPSSET && can_primary_api_deserialize_from_id(CAN_PRIMARY_MESSAGE_FRAME_ID_CONTROLMAPSSET, data, &decoded) >= 0) {
+        prv_last_maps = decoded.controlmapsset;
     }
     if (frame->id == CAN_PRIMARY_MESSAGE_FRAME_ID_DRIVERACTION) {
         memcpy(prv_last_driver_action, frame->data, sizeof(prv_last_driver_action));
@@ -146,7 +155,7 @@ static void prv_poll_inputs_hold_ok(uint32_t tick_ms) {
 
 /* Decode the last DriverAction the wheel sent. */
 static struct CanPrimaryDriveraction prv_decode_driver_action(void) {
-    union CanPrimaryMessages message = { 0 };
+    union CanPrimaryMessage message = { 0 };
     TEST_ASSERT_EQUAL(0, can_primary_api_deserialize_from_id(CAN_PRIMARY_MESSAGE_FRAME_ID_DRIVERACTION, prv_last_driver_action, &message));
     return message.driveraction;
 }
@@ -228,13 +237,32 @@ static void prv_init_skipping_the_logo(struct SchedulerConfig *config) {
 }
 
 /*!
- * \brief Feed one EcuFsm frame with \p vehicle_status.
+ * \brief Feed one EcuFsm frame with \p kraken_status and \p mission.
  */
-static void prv_send_ecu_status(uint8_t vehicle_status) {
-    union CanPrimaryMessages message = { 0 };
-    message.ecufsm.vehiclestatus = vehicle_status;
+static void prv_send_ecu(enum CanPrimaryKrakenStatus kraken_status, enum CanPrimaryAsMissions mission) {
+    union CanPrimaryMessage message = { 0 };
+    message.ecufsm.kraken_status = kraken_status;
+    message.ecufsm.mission = mission;
     struct CanCommunicationFrame frame = { .id = CAN_PRIMARY_MESSAGE_FRAME_ID_ECUFSM, .length = (uint8_t)can_primary_byte_size_ecufsm };
     TEST_ASSERT_TRUE(can_primary_api_serialize_from_id(CAN_PRIMARY_MESSAGE_FRAME_ID_ECUFSM, &message, frame.data) >= 0);
+    TEST_ASSERT_EQUAL(CAN_COMMUNICATION_RC_OK, can_communications_api_add_to_rx_buffer(CAN_COMMUNICATION_NETWORK_PRIMARY, &frame));
+}
+
+/*!
+ * \brief Feed one EcuFsm frame with \p kraken_status in a manual mission.
+ */
+static void prv_send_ecu_status(enum CanPrimaryKrakenStatus kraken_status) {
+    prv_send_ecu(kraken_status, CAN_PRIMARY_AS_MISSIONS_MANUAL);
+}
+
+/*!
+ * \brief Feed one ControlMaps frame (the maps the ECU applies).
+ */
+static void prv_send_ecu_maps(float power) {
+    union CanPrimaryMessage message = { 0 };
+    message.controlmaps = (struct CanPrimaryControlmaps){ .power = power, .torque_vectoring = 0.2F, .regen = 0.3F, .slip = false };
+    struct CanCommunicationFrame frame = { .id = CAN_PRIMARY_MESSAGE_FRAME_ID_CONTROLMAPS, .length = (uint8_t)can_primary_byte_size_controlmaps };
+    TEST_ASSERT_TRUE(can_primary_api_serialize_from_id(CAN_PRIMARY_MESSAGE_FRAME_ID_CONTROLMAPS, &message, frame.data) >= 0);
     TEST_ASSERT_EQUAL(CAN_COMMUNICATION_RC_OK, can_communications_api_add_to_rx_buffer(CAN_COMMUNICATION_NETWORK_PRIMARY, &frame));
 }
 
@@ -260,7 +288,10 @@ void setUp(void) {
     fake_get_cycles_fake.custom_fake = prv_get_cycles;
     fake_draw_rectangle_fake.return_val = RASTER_RC_OK;
     memset(ui_data_api_get(), 0, sizeof(struct UIData));
-    ui_data_api_get()->vehicle_state = (uint8_t)UI_DATA_VEHICLE_STATE_COUNT;
+    ui_data_api_get()->ecu_state = (uint8_t)UI_DATA_ECU_UNKNOWN;
+    // Most tests are about something else: the ECU has already reported. The gating tests clear these.
+    ui_data_api_get()->mission_known = 1U;
+    ui_data_api_get()->maps_known = 1U;
 }
 
 /*!
@@ -412,6 +443,31 @@ void test_scheduler_render_failure_moves_fsm_to_error(void) {
     TEST_ASSERT_EQUAL(WHEEL_FSM_STATE_ERROR, scheduler_api_get_fsm_state());
 }
 
+void test_scheduler_sends_nothing_to_the_car_before_the_ecu_has_reported(void) {
+    ui_data_api_get()->mission_known = 0U;
+    ui_data_api_get()->maps_known = 0U;
+    struct SchedulerConfig config = prv_make_config();
+    TEST_ASSERT_EQUAL(SCHEDULER_RC_OK, scheduler_api_init(&config));
+    prv_run_until(2000U);
+    TEST_ASSERT_EQUAL_MESSAGE(WHEEL_FSM_STATE_INIT, scheduler_api_get_fsm_state(), "Boot logo until the ECU reports its mission (D57)");
+    TEST_ASSERT_EQUAL_MESSAGE(0, prv_count_sent(CAN_PRIMARY_MESSAGE_FRAME_ID_STEERINGWHEELFSM), "No FSM frame before the mission");
+    TEST_ASSERT_EQUAL(0, prv_count_sent(CAN_PRIMARY_MESSAGE_FRAME_ID_STEERINGWHEELBUTTONSTATUS));
+    TEST_ASSERT_EQUAL(0, prv_count_sent(CAN_PRIMARY_MESSAGE_FRAME_ID_CONTROLMAPSSET));
+
+    prv_send_ecu(CAN_PRIMARY_KRAKEN_STATUS_AS_OFF, CAN_PRIMARY_AS_MISSIONS_AUTOCROSS);
+    prv_run_until(2500U);
+    TEST_ASSERT_EQUAL(WHEEL_FSM_STATE_IDLE, scheduler_api_get_fsm_state());
+    TEST_ASSERT_TRUE(prv_count_sent(CAN_PRIMARY_MESSAGE_FRAME_ID_STEERINGWHEELFSM) > 0U);
+    TEST_ASSERT_EQUAL_UINT8_MESSAGE(CAN_PRIMARY_AS_MISSIONS_SET_AUTOCROSS, prv_last_fsm_mission, "The wheel asks for the mission the ECU reports");
+    TEST_ASSERT_TRUE(prv_count_sent(CAN_PRIMARY_MESSAGE_FRAME_ID_STEERINGWHEELBUTTONSTATUS) > 0U);
+    TEST_ASSERT_EQUAL_MESSAGE(0, prv_count_sent(CAN_PRIMARY_MESSAGE_FRAME_ID_CONTROLMAPSSET), "No maps before the ECU's");
+
+    prv_send_ecu_maps(0.7F);
+    prv_run_until(3000U);
+    TEST_ASSERT_TRUE(prv_count_sent(CAN_PRIMARY_MESSAGE_FRAME_ID_CONTROLMAPSSET) > 0U);
+    TEST_ASSERT_FLOAT_WITHIN_MESSAGE(0.05F, 0.7F, prv_last_maps.power, "Then the ECU's maps, mirrored");
+}
+
 void test_scheduler_fsm_status_reaches_the_bus(void) {
     struct SchedulerConfig config = prv_make_config();
     prv_init_skipping_the_logo(&config);
@@ -420,9 +476,9 @@ void test_scheduler_fsm_status_reaches_the_bus(void) {
     prv_run_until(0U);
 
     TEST_ASSERT_EQUAL_MESSAGE(1, prv_count_sent(CAN_PRIMARY_MESSAGE_FRAME_ID_STEERINGWHEELFSM), "The FSM task runs before the status task on the same tick");
-    TEST_ASSERT_EQUAL(CAN_PRIMARY_STEERINGWHEELFSM_STATUS_ERROR, prv_last_fsm_status);
+    TEST_ASSERT_EQUAL(CAN_PRIMARY_STEERING_WHEEL_STATUS_FATAL, prv_last_fsm_status);
     const struct UIDataBoardInfo *own = &ui_data_api_get()->boards[UI_DATA_BOARD_STEERING_WHEEL];
-    TEST_ASSERT_EQUAL_UINT8_MESSAGE(CAN_PRIMARY_STEERINGWHEELFSM_STATUS_ERROR, own->status, "The SW tab's own row follows what goes on the bus");
+    TEST_ASSERT_EQUAL_UINT8_MESSAGE(CAN_PRIMARY_STEERING_WHEEL_STATUS_FATAL, own->status, "The SW tab's own row follows what goes on the bus");
     TEST_ASSERT_EQUAL_UINT8(UI_DATA_BOARD_KNOWN_COMMIT | UI_DATA_BOARD_KNOWN_LIBCAN, own->known);
 }
 
@@ -446,7 +502,7 @@ void test_scheduler_flashing_traffic_mutes_the_wheel(void) {
     TEST_ASSERT_EQUAL(0, prv_count_sent(CAN_PRIMARY_MESSAGE_FRAME_ID_STEERINGWHEELVERSION));
     TEST_ASSERT_EQUAL_MESSAGE(prv_sent_count, prv_count_sent(CAN_PRIMARY_MESSAGE_FRAME_ID_STEERINGWHEELFSM), "The FSM status is the only frame on the bus");
     TEST_ASSERT_TRUE(prv_sent_count > 0U);
-    TEST_ASSERT_EQUAL(CAN_PRIMARY_STEERINGWHEELFSM_STATUS_FLASH, prv_last_fsm_status);
+    TEST_ASSERT_EQUAL(CAN_PRIMARY_STEERING_WHEEL_STATUS_FLASH, prv_last_fsm_status);
     TEST_ASSERT_EQUAL_MESSAGE(polls, fake_poll_inputs_fake.call_count, "Inputs are not read in FLASH");
 }
 
@@ -478,7 +534,7 @@ void test_scheduler_flash_ends_after_silence(void) {
     TEST_ASSERT_TRUE_MESSAGE(prv_count_sent(CAN_PRIMARY_MESSAGE_FRAME_ID_CONTROLMAPSSET) > 0U, "Control maps resume after FLASH");
     TEST_ASSERT_TRUE(prv_count_sent(CAN_PRIMARY_MESSAGE_FRAME_ID_STEERINGWHEELBUTTONSTATUS) > 0U);
     TEST_ASSERT_TRUE_MESSAGE(fake_poll_inputs_fake.call_count > polls, "Inputs are read again after FLASH");
-    TEST_ASSERT_EQUAL(CAN_PRIMARY_STEERINGWHEELFSM_STATUS_IDLE, prv_last_fsm_status);
+    TEST_ASSERT_EQUAL(CAN_PRIMARY_STEERING_WHEEL_STATUS_IDLE, prv_last_fsm_status);
     TEST_ASSERT_TRUE_MESSAGE(screen_handler.mounted == SCREEN_VIEW_DRIVER, "The dashboard comes back");
 }
 
@@ -570,15 +626,17 @@ void test_scheduler_late_routine_drops_missed_runs(void) {
     TEST_ASSERT_TRUE(tasks_api_get_dropped_task_executions(&scheduler_handler.tasks) > 0U);
 }
 
-void test_scheduler_parameter_change_reaches_ui_bus_and_popup(void) {
+void test_scheduler_parameter_change_reaches_bus_and_popup_not_the_dashboard(void) {
     struct SchedulerConfig config = prv_make_config();
     config.poll_inputs = prv_poll_inputs_turn_knob;
     prv_init_skipping_the_logo(&config);
     memset(ui_data_api_get(), 0, sizeof(struct UIData));
+    ui_data_api_get()->mission_known = 1U;
+    ui_data_api_get()->maps_known = 1U;
 
     prv_run_until(prv_task_start(SCHEDULER_TASK_RENDER));
 
-    TEST_ASSERT_EQUAL_UINT8_MESSAGE(1U, ui_data_api_get()->power, "The knob step must be mirrored into the UI snapshot");
+    TEST_ASSERT_EQUAL_UINT8_MESSAGE(0U, ui_data_api_get()->power, "The dashboard shows the ECU's maps, not the knob (D58)");
     TEST_ASSERT_TRUE_MESSAGE(prv_count_sent(CAN_PRIMARY_MESSAGE_FRAME_ID_CONTROLMAPSSET) >= 2U, "The change must go on the bus right away, on top of the cyclic send");
     TEST_ASSERT_TRUE_MESSAGE((screen_handler.mounted == SCREEN_VIEW_POPUP), "A shared parameter must raise the popup");
 }
@@ -643,7 +701,7 @@ void test_scheduler_boot_logo_then_dashboard(void) {
     prv_run_until(WHEEL_FSM_BOOT_LOGO_MS - 10U);
     TEST_ASSERT_EQUAL(WHEEL_FSM_STATE_INIT, scheduler_api_get_fsm_state());
     TEST_ASSERT_TRUE_MESSAGE(screen_handler.mounted == SCREEN_VIEW_LOGO, "INIT shows the boot logo");
-    TEST_ASSERT_EQUAL(CAN_PRIMARY_STEERINGWHEELFSM_STATUS_INIT, prv_last_fsm_status);
+    TEST_ASSERT_EQUAL(CAN_PRIMARY_STEERING_WHEEL_STATUS_INIT, prv_last_fsm_status);
 
     prv_run_until(WHEEL_FSM_BOOT_LOGO_MS + 40U);
     TEST_ASSERT_EQUAL(WHEEL_FSM_STATE_IDLE, scheduler_api_get_fsm_state());
@@ -679,7 +737,7 @@ void test_scheduler_menu_debug_and_back_to_driving(void) {
 void test_scheduler_menu_unlocks_with_the_ecu_idle_and_locks_when_it_goes_silent(void) {
     struct SchedulerConfig config = prv_make_config();
     prv_init_skipping_the_logo(&config);
-    prv_send_ecu_status(CAN_PRIMARY_ECUFSM_VEHICLESTATUS_IDLE);
+    prv_send_ecu_status(CAN_PRIMARY_KRAKEN_STATUS_IDLE);
     prv_run_until(20U);
     prv_scheduler_api_on_request(INPUT_REQUEST_MENU, 1);
     prv_run_until(40U);
@@ -706,7 +764,7 @@ void test_scheduler_menu_unlocks_with_the_ecu_idle_and_locks_when_it_goes_silent
 void test_scheduler_screen_saver_shows_the_logo_and_the_combo_opens_the_menu(void) {
     struct SchedulerConfig config = prv_make_config();
     prv_init_skipping_the_logo(&config);
-    prv_send_ecu_status(CAN_PRIMARY_ECUFSM_VEHICLESTATUS_IDLE);
+    prv_send_ecu_status(CAN_PRIMARY_KRAKEN_STATUS_IDLE);
     prv_run_until(20U);
     prv_scheduler_api_on_request(INPUT_REQUEST_MENU, 1);
     prv_run_until(40U);
@@ -725,7 +783,7 @@ void test_scheduler_screen_saver_shows_the_logo_and_the_combo_opens_the_menu(voi
 void test_scheduler_mission_opens_its_placeholder(void) {
     struct SchedulerConfig config = prv_make_config();
     prv_init_skipping_the_logo(&config);
-    prv_send_ecu_status(CAN_PRIMARY_ECUFSM_VEHICLESTATUS_IDLE);
+    prv_send_ecu_status(CAN_PRIMARY_KRAKEN_STATUS_IDLE);
     prv_run_until(20U);
     prv_scheduler_api_on_request(INPUT_REQUEST_MENU, 1);
     prv_run_until(40U);
@@ -745,7 +803,7 @@ void test_scheduler_autonomous_mission_shows_the_as_page_and_ignores_the_driver(
     struct SchedulerConfig config = prv_make_config();
     config.poll_inputs = prv_poll_inputs_click_knob;
     prv_init_skipping_the_logo(&config);
-    prv_send_ecu_status(CAN_PRIMARY_ECUFSM_VEHICLESTATUS_AS_READY);
+    prv_send_ecu(CAN_PRIMARY_KRAKEN_STATUS_AS_READY, CAN_PRIMARY_AS_MISSIONS_SKIDPAD);
     prv_run_until(100U);
 
     TEST_ASSERT_EQUAL_MESSAGE(WHEEL_FSM_STATE_IDLE, scheduler_api_get_fsm_state(), "Autonomous is not a state: IDLE stays the main mode");
@@ -753,7 +811,7 @@ void test_scheduler_autonomous_mission_shows_the_as_page_and_ignores_the_driver(
     TEST_ASSERT_EQUAL_STRING("AUTONOMOUS", screen_handler.placeholder.name.text);
     TEST_ASSERT_EQUAL_UINT8_MESSAGE(0U, parameters_api_get(INPUTS_SHARED_PARAMETER_ID_POWER), "Knobs change nothing in an autonomous mission (D10)");
 
-    prv_send_ecu_status(CAN_PRIMARY_ECUFSM_VEHICLESTATUS_IDLE);
+    prv_send_ecu_status(CAN_PRIMARY_KRAKEN_STATUS_IDLE);
     prv_run_until(200U);
     TEST_ASSERT_TRUE_MESSAGE(screen_handler.view == SCREEN_VIEW_DRIVER, "Back to manual: the driver dashboard (under the knob's popup)");
     TEST_ASSERT_TRUE_MESSAGE(parameters_api_get(INPUTS_SHARED_PARAMETER_ID_POWER) > 0U, "and the knobs work again");
@@ -992,6 +1050,7 @@ int main(void) {
     RUN_TEST(test_scheduler_can_messages_follow_libcan_cycle_times);
     RUN_TEST(test_scheduler_render_skipped_outside_run);
     RUN_TEST(test_scheduler_render_failure_moves_fsm_to_error);
+    RUN_TEST(test_scheduler_sends_nothing_to_the_car_before_the_ecu_has_reported);
     RUN_TEST(test_scheduler_fsm_status_reaches_the_bus);
     RUN_TEST(test_scheduler_flashing_traffic_mutes_the_wheel);
     RUN_TEST(test_scheduler_flash_page_names_the_board);
@@ -1004,7 +1063,7 @@ int main(void) {
     RUN_TEST(test_scheduler_knob_popup_shows_on_next_frame);
     RUN_TEST(test_scheduler_tasks_get_the_tick_libtimebase_acted_on);
     RUN_TEST(test_scheduler_late_routine_drops_missed_runs);
-    RUN_TEST(test_scheduler_parameter_change_reaches_ui_bus_and_popup);
+    RUN_TEST(test_scheduler_parameter_change_reaches_bus_and_popup_not_the_dashboard);
     RUN_TEST(test_scheduler_ptt_tints_dashboard_without_popup);
     RUN_TEST(test_scheduler_knob_reaches_the_parameter_through_the_router);
     RUN_TEST(test_scheduler_inputs_ignored_in_error);

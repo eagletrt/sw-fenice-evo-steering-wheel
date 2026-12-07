@@ -25,7 +25,8 @@
  *       c/v  paddles TOP_LEFT / TOP_RIGHT (PTT, hold)
  *       b/n  paddles BOTTOM_LEFT / BOTTOM_RIGHT (DEBUG: previous / next tab)
  *       t    TS-on button (hold)
- *       1    next vehicle status of the simulated ECU (EcuFsm every 200 ms)
+ *       1    next kraken status of the simulated ECU (EcuFsm every 200 ms)
+ *       5    next mission of the simulated ECU (anything but MANUAL shows the AS page)
  *       2    inject one step of telemetry (SoC, temperatures, laps)
  *       p    toggle a continuous telemetry feed
  *       3    toggle flashing traffic of another board (FLASH page, wheel muted)
@@ -38,7 +39,7 @@
  *       --replay <from> <to>     for each step from \p from to \p to: one frame
  *                                with telemetry step s, then one frame with
  *                                only the ECU status changed (to s mod the
- *                                number of statuses), SIMULATOR_REPLAY_PERIOD_MS
+ *                                number of kraken statuses), SIMULATOR_REPLAY_PERIOD_MS
  *                                apart. Consecutive frames change different
  *                                boxes, so with --screenshot replaying 0..N must
  *                                give the same image as N..N: any box missing
@@ -71,6 +72,7 @@
 #include "pal-api.h"
 #include "app/scheduler/scheduler-api.h"
 #include "app/fsm/wheel-fsm-api.h"
+#include "ui/data/ui-data-api.h"
 
 #include "tigr.h"
 
@@ -117,24 +119,10 @@ EAGLETRT_STATIC const int simulator_knob_keys[INPUTS_SHARED_KNOB_ID_COUNT][2] = 
     [INPUTS_SHARED_KNOB_ID_FRONT_CENTER] = { 'Z', 'X' },
 };
 
-/*!
- * \brief Names of the EcuFsm vehicle statuses, indexed by value.
- */
-EAGLETRT_STATIC const char *const simulator_ecu_status_names[] = {
-    "INIT",
-    "IDLE",
-    "PRECHARGE",
-    "TSON",
-    "DISCHARGE",
-    "ASOFF",
-    "AS_READY",
-    "AS_DRIVING",
-    "ERROR",
-    "R2D",
-    "AS_R2D",
-    "AS_FINISHED",
-    "AS_EMERGENCY",
-};
+/*! \brief Number of kraken statuses the simulated ECU cycles through. */
+#define SIMULATOR_KRAKEN_STATUS_COUNT ((uint8_t)CAN_PRIMARY_KRAKEN_STATUS_AS_EMERGENCY_WAIT_TS_DISCHARGE + 1U)
+/*! \brief Number of missions the simulated ECU cycles through. */
+#define SIMULATOR_MISSION_COUNT ((uint8_t)CAN_PRIMARY_AS_MISSIONS_INSPECTION + 1U)
 
 /*!
  * \brief Last frame sent on each identifier, to print only what changes.
@@ -164,7 +152,10 @@ EAGLETRT_STATIC bool simulator_button_tapped[INPUTS_SHARED_BUTTON_ID_COUNT];
 EAGLETRT_STATIC int16_t simulator_knob_positions[INPUTS_SHARED_KNOB_ID_COUNT];
 
 EAGLETRT_STATIC struct SimulatorSentFrame simulator_sent_frames[CAN_COMMUNICATION_NETWORK_COUNT][SIMULATOR_CAN_ID_COUNT];
-EAGLETRT_STATIC uint8_t simulator_ecu_status = CAN_PRIMARY_ECUFSM_VEHICLESTATUS_IDLE;
+EAGLETRT_STATIC uint8_t simulator_ecu_status = CAN_PRIMARY_KRAKEN_STATUS_IDLE;
+EAGLETRT_STATIC uint8_t simulator_mission = CAN_PRIMARY_AS_MISSIONS_MANUAL;
+/*! \brief Control maps the simulated ECU applies: it takes the wheel's ControlMapsSet and reports them back. */
+EAGLETRT_STATIC struct CanPrimaryControlmaps simulator_ecu_maps = { .power = 0.5F, .torque_vectoring = 0.4F, .regen = 0.3F, .slip = false };
 EAGLETRT_STATIC uint32_t simulator_feed_step;
 EAGLETRT_STATIC bool simulator_feed_enabled;
 EAGLETRT_STATIC bool simulator_flash_enabled;
@@ -318,6 +309,15 @@ EAGLETRT_STATIC void simulator_read_health(struct WheelHealth *health) {
  * \brief Print a frame the firmware sends, only when its content changes.
  */
 EAGLETRT_STATIC enum CanCommunicationReturnCode simulator_can_send(enum CanCommunicationNetwork network, const struct CanCommunicationFrame *frame) {
+    if (network == CAN_COMMUNICATION_NETWORK_PRIMARY && frame->id == CAN_PRIMARY_MESSAGE_FRAME_ID_CONTROLMAPSSET) {
+        // The simulated ECU applies the wheel's maps (reported back with EcuFsm).
+        union CanPrimaryMessage set;
+        uint8_t data[CAN_COMMUNICATIONS_FRAME_DATA_SIZE];
+        memcpy(data, frame->data, sizeof(data));
+        if (can_primary_api_deserialize_from_id(CAN_PRIMARY_MESSAGE_FRAME_ID_CONTROLMAPSSET, data, &set) >= 0) {
+            simulator_ecu_maps = (struct CanPrimaryControlmaps){ .power = set.controlmapsset.power, .torque_vectoring = set.controlmapsset.torque_vectoring, .regen = set.controlmapsset.regen, .slip = set.controlmapsset.slip };
+        }
+    }
     if (frame->id >= SIMULATOR_CAN_ID_COUNT) {
         return CAN_COMMUNICATION_RC_OK;
     }
@@ -372,7 +372,7 @@ EAGLETRT_STATIC void simulator_receive(const struct CanCommunicationFrame *frame
 /*!
  * \brief Serialize a libcan message and receive it.
  */
-EAGLETRT_STATIC void simulator_inject(enum CanPrimaryMessageFrameId id, union CanPrimaryMessages *message, uint8_t length) {
+EAGLETRT_STATIC void simulator_inject(enum CanPrimaryMessageFrameId id, union CanPrimaryMessage *message, uint8_t length) {
     struct CanCommunicationFrame frame = { .id = (uint32_t)id, .length = length };
     if (can_primary_api_serialize_from_id(id, message, frame.data) == -1) {
         printf("[SIM] cannot serialize 0x%03X\n", (unsigned)id);
@@ -385,9 +385,13 @@ EAGLETRT_STATIC void simulator_inject(enum CanPrimaryMessageFrameId id, union Ca
  * \brief Inject EcuFsm with the current simulated vehicle status.
  */
 EAGLETRT_STATIC void simulator_inject_ecu_status(void) {
-    union CanPrimaryMessages message = { 0 };
-    message.ecufsm.vehiclestatus = simulator_ecu_status;
+    union CanPrimaryMessage message = { 0 };
+    message.ecufsm.kraken_status = (enum CanPrimaryKrakenStatus)simulator_ecu_status;
+    message.ecufsm.mission = (enum CanPrimaryAsMissions)simulator_mission;
+    message.ecufsm.as_status = (simulator_mission == CAN_PRIMARY_AS_MISSIONS_MANUAL) ? CAN_PRIMARY_AS_STATUS_AS_OFF : CAN_PRIMARY_AS_STATUS_AS_READY;
     simulator_inject(CAN_PRIMARY_MESSAGE_FRAME_ID_ECUFSM, &message, can_primary_byte_size_ecufsm);
+    message.controlmaps = simulator_ecu_maps;
+    simulator_inject(CAN_PRIMARY_MESSAGE_FRAME_ID_CONTROLMAPS, &message, can_primary_byte_size_controlmaps);
 }
 
 EAGLETRT_STATIC void simulator_inject_debug(uint32_t step);
@@ -399,7 +403,7 @@ EAGLETRT_STATIC void simulator_inject_debug(uint32_t step);
  *     warning/error colours show up over a full sweep.
  */
 EAGLETRT_STATIC void simulator_inject_telemetry(uint32_t step) {
-    union CanPrimaryMessages message;
+    union CanPrimaryMessage message;
     const float sweep = (float)(step % 50U) / 50.0F; /* 0..1 */
 
     memset(&message, 0, sizeof(message));
@@ -411,23 +415,31 @@ EAGLETRT_STATIC void simulator_inject_telemetry(uint32_t step) {
     simulator_inject(CAN_PRIMARY_MESSAGE_FRAME_ID_TSACMAINBOARDTEMPERATUREINFO, &message, can_primary_byte_size_tsacmainboardtemperatureinfo);
 
     memset(&message, 0, sizeof(message));
-    message.invertertemperature.temperaturefl = 30.0F + (sweep * 50.0F);
-    message.invertertemperature.temperaturefr = 28.0F + (sweep * 50.0F);
-    message.invertertemperature.temperaturerl = 26.0F + (sweep * 50.0F);
-    message.invertertemperature.temperaturerr = 24.0F + (sweep * 50.0F);
+    message.invertertemperature.temperature_fl = 30.0F + (sweep * 50.0F);
+    message.invertertemperature.temperature_fr = 28.0F + (sweep * 50.0F);
+    message.invertertemperature.temperature_rl = 26.0F + (sweep * 50.0F);
+    message.invertertemperature.temperature_rr = 24.0F + (sweep * 50.0F);
     simulator_inject(CAN_PRIMARY_MESSAGE_FRAME_ID_INVERTERTEMPERATURE, &message, can_primary_byte_size_invertertemperature);
 
     memset(&message, 0, sizeof(message));
-    message.motortemperature.temperaturefl = 40.0F + (sweep * 80.0F);
-    message.motortemperature.temperaturefr = 42.0F + (sweep * 80.0F);
-    message.motortemperature.temperaturerl = 44.0F + (sweep * 80.0F);
-    message.motortemperature.temperaturerr = 46.0F + (sweep * 80.0F);
+    message.motortemperature.temperature_fl = 40.0F + (sweep * 80.0F);
+    message.motortemperature.temperature_fr = 42.0F + (sweep * 80.0F);
+    message.motortemperature.temperature_rl = 44.0F + (sweep * 80.0F);
+    message.motortemperature.temperature_rr = 46.0F + (sweep * 80.0F);
     simulator_inject(CAN_PRIMARY_MESSAGE_FRAME_ID_MOTORTEMPERATURE, &message, can_primary_byte_size_motortemperature);
 
+    /* 10 microsectors, one per step; a lap every 10 steps, lasting 80 s + the delta. */
     memset(&message, 0, sizeof(message));
-    message.currentlap.number = (uint8_t)(1U + ((step / 10U) % 22U));
-    message.currentlap.deltabestlap = (sweep * 4.0F) - 2.0F;
-    simulator_inject(CAN_PRIMARY_MESSAGE_FRAME_ID_CURRENTLAP, &message, can_primary_byte_size_currentlap);
+    static const enum CanPrimarySectorStatus sector_status[] = { CAN_PRIMARY_SECTOR_STATUS_FAST, CAN_PRIMARY_SECTOR_STATUS_SLOW, CAN_PRIMARY_SECTOR_STATUS_BEST, CAN_PRIMARY_SECTOR_STATUS_FAST };
+    message.sectorinfo = (struct CanPrimarySectorinfo){
+        .count = 10U,
+        .index = (uint8_t)(1U + (step % 10U)),
+        .lap = (uint8_t)(1U + ((step / 10U) % 22U)),
+        .status = sector_status[step % 4U],
+        .time = 80.0F + (sweep * 4.0F),
+        .delta_best_lap = (sweep * 4.0F) - 2.0F,
+    };
+    simulator_inject(CAN_PRIMARY_MESSAGE_FRAME_ID_SECTORINFO, &message, can_primary_byte_size_sectorinfo);
 
     memset(&message, 0, sizeof(message));
     message.lvacestimatedsoc.soc = 0.9F - (sweep * 0.3F);
@@ -444,16 +456,16 @@ EAGLETRT_STATIC void simulator_inject_telemetry(uint32_t step) {
 
     memset(&message, 0, sizeof(message));
     const float bar = (sweep < 0.5F) ? 0.0F : (sweep - 0.5F) * 200.0F;
-    message.pedalsbrake.pressurefl = bar;
-    message.pedalsbrake.pressurefr = bar;
-    message.pedalsbrake.pressurerl = bar * 0.6F;
-    message.pedalsbrake.pressurerr = bar * 0.6F;
-    message.pedalsbrake.botsvoltage = 24.0F;
+    message.pedalsbrake.pressure_fl = bar;
+    message.pedalsbrake.pressure_fr = bar;
+    message.pedalsbrake.pressure_rl = bar * 0.6F;
+    message.pedalsbrake.pressure_rr = bar * 0.6F;
+    message.pedalsbrake.bots_voltage = 24.0F;
     simulator_inject(CAN_PRIMARY_MESSAGE_FRAME_ID_PEDALSBRAKE, &message, can_primary_byte_size_pedalsbrake);
 
     /* The shutdown opens at the end of every sweep. */
     memset(&message, 0, sizeof(message));
-    message.tsacmainboardfeedbackshutdown.sdend = ((step % 50U) < 45U) ? 24.0F : 0.0F;
+    message.tsacmainboardfeedbackshutdown.sd_end = ((step % 50U) < 45U) ? 24.0F : 0.0F;
     simulator_inject(CAN_PRIMARY_MESSAGE_FRAME_ID_TSACMAINBOARDFEEDBACKSHUTDOWN, &message, can_primary_byte_size_tsacmainboardfeedbackshutdown);
 
     simulator_inject_debug(step);
@@ -466,7 +478,7 @@ EAGLETRT_STATIC void simulator_inject_telemetry(uint32_t step) {
  * \brief Inject one step of every message the debug tabs show.
  */
 EAGLETRT_STATIC void simulator_inject_debug(uint32_t step) {
-    union CanPrimaryMessages message;
+    union CanPrimaryMessage message;
     const float sweep = (float)(step % 50U) / 50.0F; /* 0..1 */
 
     memset(&message, 0, sizeof(message));
@@ -478,48 +490,59 @@ EAGLETRT_STATIC void simulator_inject_debug(uint32_t step) {
     message.tsacmainboardtemperatureinfo = (struct CanPrimaryTsacmainboardtemperatureinfo){ .min = 31.0F, .max = 38.0F + (sweep * 10.0F) };
     SIMULATOR_SEND(tsacmainboardtemperatureinfo, TSACMAINBOARDTEMPERATUREINFO);
     memset(&message, 0, sizeof(message));
-    message.tsacmainboardfeedback.plausiblestate = 1U;
-    message.tsacmainboardfeedback.tsalgreen = 5.0F;
-    message.tsacmainboardfeedback.airnopencom = 0U;
-    message.tsacmainboardfeedback.airpopencom = 0U;
-    message.tsacmainboardfeedback.airnopenmec = 20.0F;
-    message.tsacmainboardfeedback.airpopenmec = 20.0F;
-    message.tsacmainboardfeedback.bmsfaultcockpitled = 1U;
-    message.tsacmainboardfeedback.imdfaultcockpitled = 1U;
+    message.tsacmainboardfeedback.plausible_state = true;
+    message.tsacmainboardfeedback.tsal_green = 5.0F;
+    message.tsacmainboardfeedback.airn_close_com = true;
+    message.tsacmainboardfeedback.airp_close_com = true;
+    message.tsacmainboardfeedback.airn_open_mec = 20.0F;
+    message.tsacmainboardfeedback.airp_open_mec = 20.0F;
+    message.tsacmainboardfeedback.ams_fault_cockpit_led = true;
+    message.tsacmainboardfeedback.imd_fault_cockpit_led = true;
     SIMULATOR_SEND(tsacmainboardfeedback, TSACMAINBOARDFEEDBACK);
     memset(&message, 0, sizeof(message));
-    message.tsacstatus.mainboardstatus = CAN_PRIMARY_TSACSTATUS_MAINBOARDSTATUS_TS_ON;
+    message.tsacstatus.mainboard_status = CAN_PRIMARY_TSAC_MAINBOARD_STATUS_TS_ON;
     SIMULATOR_SEND(tsacstatus, TSACSTATUS);
     memset(&message, 0, sizeof(message));
-    message.tsacmainboardshutdown = (struct CanPrimaryTsacmainboardshutdown){ .interlocktsacvoltage = 24.0F, .amsvoltage = 24.0F, .imdvoltage = 24.0F };
+    message.tsacmainboardshutdown = (struct CanPrimaryTsacmainboardshutdown){ .interlock_tsac_voltage = 24.0F, .ams_voltage = 24.0F, .imd_voltage = 24.0F };
     SIMULATOR_SEND(tsacmainboardshutdown, TSACMAINBOARDSHUTDOWN);
     message.tsacmainboardcoolingtemperature1 = (struct CanPrimaryTsacmainboardcoolingtemperature1){ .inlet = 31.0F, .outlet1 = 33.0F, .outlet2 = 35.0F, .outlet3 = 38.0F };
     SIMULATOR_SEND(tsacmainboardcoolingtemperature1, TSACMAINBOARDCOOLINGTEMPERATURE1);
     message.tsacmainboardcoolingtemperature2 = (struct CanPrimaryTsacmainboardcoolingtemperature2){ .outlet4 = 34.0F, .outlet5 = 32.0F, .outlet6 = 36.0F };
     SIMULATOR_SEND(tsacmainboardcoolingtemperature2, TSACMAINBOARDCOOLINGTEMPERATURE2);
 
-    message.motortorque = (struct CanPrimaryMotortorque){ .torquefl = 21.0F * sweep, .torquefr = 21.0F * sweep, .torquerl = 24.0F * sweep, .torquerr = 23.0F * sweep };
-    SIMULATOR_SEND(motortorque, MOTORTORQUE);
-    message.coolingmotortemperature = (struct CanPrimaryCoolingmotortemperature){ .frontleft = 44.0F, .frontright = 45.0F, .rearleft = 47.0F, .rearright = 46.0F };
+    message.ecutorquerequested = (struct CanPrimaryEcutorquerequested){ .torque_fl = 21.0F * sweep, .torque_fr = 21.0F * sweep, .torque_rl = 24.0F * sweep, .torque_rr = 23.0F * sweep };
+    SIMULATOR_SEND(ecutorquerequested, ECUTORQUEREQUESTED);
+    message.motortorquereadings = (struct CanPrimaryMotortorquereadings){ .torque_fl = 20.0F * sweep, .torque_fr = 20.5F * sweep, .torque_rl = 23.0F * sweep, .torque_rr = 22.0F * sweep };
+    SIMULATOR_SEND(motortorquereadings, MOTORTORQUEREADINGS);
+    memset(&message, 0, sizeof(message));
+    message.motorspeed = (struct CanPrimaryMotorspeed){ .speed_fl = (int16_t)(9000.0F * sweep), .speed_fr = (int16_t)(9100.0F * sweep), .speed_rl = (int16_t)(9500.0F * sweep), .speed_rr = (int16_t)(9400.0F * sweep) };
+    SIMULATOR_SEND(motorspeed, MOTORSPEED);
+    memset(&message, 0, sizeof(message));
+    message.invertertelemetry = (struct CanPrimaryInvertertelemetry){ .dc_link = 509.0F, .control_enable = true, .inverter1_status = CAN_PRIMARY_INVERTER_STATUS_DRIVE, .inverter2_status = CAN_PRIMARY_INVERTER_STATUS_DRIVE, .inverter3_status = CAN_PRIMARY_INVERTER_STATUS_CONFIG_ERROR, .inverter4_status = CAN_PRIMARY_INVERTER_STATUS_IDLE };
+    SIMULATOR_SEND(invertertelemetry, INVERTERTELEMETRY);
+    memset(&message, 0, sizeof(message));
+    message.brakebias = (struct CanPrimaryBrakebias){ .measured = 0.55F + (0.1F * sweep), .target = 0.58F };
+    SIMULATOR_SEND(brakebias, BRAKEBIAS);
+    memset(&message, 0, sizeof(message));
+    message.pedalsthrottlevoltages = (struct CanPrimaryPedalsthrottlevoltages){ .apps1 = 0.5F + (4.0F * sweep), .apps2 = 0.6F + (3.8F * sweep), .apps3 = 0.7F + (3.6F * sweep), .pressure_fl = 0.5F + (4.0F * sweep), .pressure_fr = 0.5F + (4.0F * sweep), .pressure_rl = 0.5F + (2.4F * sweep), .pressure_rr = 0.5F + (2.4F * sweep) };
+    SIMULATOR_SEND(pedalsthrottlevoltages, PEDALSTHROTTLEVOLTAGES);
+    memset(&message, 0, sizeof(message));
+    message.coolingmotortemperature = (struct CanPrimaryCoolingmotortemperature){ .front_left = 44.0F, .front_right = 45.0F, .rear_left = 47.0F, .rear_right = 46.0F };
     SIMULATOR_SEND(coolingmotortemperature, COOLINGMOTORTEMPERATURE);
-    message.coolingcircuittemperature = (struct CanPrimaryCoolingcircuittemperature){ .radiatorleft = 41.0F, .radiatorright = 40.0F };
+    message.coolingcircuittemperature = (struct CanPrimaryCoolingcircuittemperature){ .radiator_left = 41.0F, .radiator_right = 40.0F };
     SIMULATOR_SEND(coolingcircuittemperature, COOLINGCIRCUITTEMPERATURE);
-    message.coolingout = (struct CanPrimaryCoolingout){ .pumpleft = 0.8F, .pumpright = 0.78F, .fanleft = 0.45F, .fanright = 0.45F };
+    message.coolingout = (struct CanPrimaryCoolingout){ .pump_left = 0.8F, .pump_right = 0.78F, .fan_left = 0.45F, .fan_right = 0.45F };
     SIMULATOR_SEND(coolingout, COOLINGOUT);
-    message.tyretemperaturefront = (struct CanPrimaryTyretemperaturefront){ .frontleft = 28.0F, .frontright = 31.0F };
-    SIMULATOR_SEND(tyretemperaturefront, TYRETEMPERATUREFRONT);
-    message.tyretemperaturerear = (struct CanPrimaryTyretemperaturerear){ .rearleft = 42.0F, .rearright = 44.0F };
-    SIMULATOR_SEND(tyretemperaturerear, TYRETEMPERATUREREAR);
 
     /* BSPD opens at the end of every sweep: the first open node is the cause. */
     const float sdc = ((step % 50U) < 45U) ? 24.0F : 0.0F;
-    message.dasshutdown = (struct CanPrimaryDasshutdown){ .mushroomright = 24.0F, .mushroomleft = 24.0F, .mushroomcockpit = 24.0F, .inertia = 24.0F };
+    message.dasshutdown = (struct CanPrimaryDasshutdown){ .mushroom_right = 24.0F, .mushroom_left = 24.0F, .mushroom_cockpit = 24.0F, .inertia = 24.0F };
     SIMULATOR_SEND(dasshutdown, DASSHUTDOWN);
-    message.shutdownstate = (struct CanPrimaryShutdownstate){ .voltagein = 24.0F, .voltageout = 24.0F };
-    SIMULATOR_SEND(shutdownstate, SHUTDOWNSTATE);
+    message.shutdownecu = (struct CanPrimaryShutdownecu){ .voltage_in = 24.0F, .voltage_out = 24.0F };
+    SIMULATOR_SEND(shutdownecu, SHUTDOWNECU);
     message.piposhutdown = (struct CanPrimaryPiposhutdown){ .lvms = 24.0F, .hvd = 24.0F, .bspd = sdc, .asms = 0.0F, .res = 24.0F, .tsms = 24.0F };
     SIMULATOR_SEND(piposhutdown, PIPOSHUTDOWN);
-    message.brakesebs = (struct CanPrimaryBrakesebs){ .pressuretank1 = 6.1F, .pressuretank2 = 6.0F, .pressureline1 = 6.2F, .pressureline2 = 6.1F, .loadline1 = 312.0F, .loadline2 = 298.0F, .shutdownvoltage = 24.0F };
+    message.brakesebs = (struct CanPrimaryBrakesebs){ .pressure_tank1 = 6.1F, .pressure_tank2 = 6.0F, .pressure_line1 = 6.2F, .pressure_line2 = 6.1F, .load_line1 = 312U, .load_line2 = 298U, .shutdown_voltage = 24.0F };
     SIMULATOR_SEND(brakesebs, BRAKESEBS);
 
     memset(&message, 0, sizeof(message));
@@ -528,28 +551,32 @@ EAGLETRT_STATIC void simulator_inject_debug(uint32_t step) {
     memset(&message, 0, sizeof(message));
     message.lvactemperatureinfo = (struct CanPrimaryLvactemperatureinfo){ .max = 34.0F };
     SIMULATOR_SEND(lvactemperatureinfo, LVACTEMPERATUREINFO);
-    message.lvacfsm.status = CAN_PRIMARY_LVACFSM_STATUS_IDLE;
+    message.lvacfsm.status = CAN_PRIMARY_LVAC_STATUS_IDLE;
     SIMULATOR_SEND(lvacfsm, LVACFSM);
-    message.pipofsm.status = CAN_PRIMARY_PIPOFSM_STATUS_IDLE;
+    message.pipofsm.status = CAN_PRIMARY_PIPO_STATUS_IDLE;
     SIMULATOR_SEND(pipofsm, PIPOFSM);
-    message.steeringfsm.status = CAN_PRIMARY_STEERINGFSM_STATUS_IDLE;
+    message.steeringfsm.status = CAN_PRIMARY_STEERING_STATUS_IDLE;
     SIMULATOR_SEND(steeringfsm, STEERINGFSM);
-    message.pedalsfsm.status = CAN_PRIMARY_PEDALSFSM_STATUS_IDLE;
+    message.pedalsfsm.status = CAN_PRIMARY_PEDALS_STATUS_IDLE;
     SIMULATOR_SEND(pedalsfsm, PEDALSFSM);
-    message.dasfrontfsm.status = CAN_PRIMARY_DASFRONTFSM_STATUS_IDLE;
+    message.dasfrontfsm.status = CAN_PRIMARY_DAS_FRONT_STATUS_IDLE;
     SIMULATOR_SEND(dasfrontfsm, DASFRONTFSM);
-    message.dasrearfsm.status = CAN_PRIMARY_DASREARFSM_STATUS_FLASH;
+    message.dasrearfsm.status = CAN_PRIMARY_DAS_REAR_STATUS_FLASH;
     SIMULATOR_SEND(dasrearfsm, DASREARFSM);
-    message.telemetryfsm.status = CAN_PRIMARY_TELEMETRYFSM_STATUS_RUN;
+    message.telemetryfsm.status = CAN_PRIMARY_TELEMETRY_STATUS_RUN;
     SIMULATOR_SEND(telemetryfsm, TELEMETRYFSM);
     memset(&message, 0, sizeof(message));
-    message.powersupply = (struct CanPrimaryPowersupply){ .voltage = 24.1F, .current = 21.4F, .power = 142.0F, .voltageout = 24.0F };
-    SIMULATOR_SEND(powersupply, POWERSUPPLY);
+    message.pipopowersupply = (struct CanPrimaryPipopowersupply){ .voltage_in_lvac = 24.1F, .voltage_in_corvi = 23.8F, .voltage_out_hp = 24.0F, .voltage_out_lp = 24.0F, .current = 21.4F, .power = 142.0F };
+    SIMULATOR_SEND(pipopowersupply, PIPOPOWERSUPPLY);
+    memset(&message, 0, sizeof(message));
+    message.pipofuses = (struct CanPrimaryPipofuses){ .fuse_tlm = true, .fuse_powertrain = true, .fuse_lights = false, .fuse_driver = true, .fuse_shutdown = true, .fuse_cooling_right = true, .fuse_cooling_left = true, .fuse_vision = true, .fuse_pc_as = true, .fuse_steering = true, .fuse_ebs = true };
+    SIMULATOR_SEND(pipofuses, PIPOFUSES);
+    memset(&message, 0, sizeof(message));
     message.linecurrentlowpower = (struct CanPrimaryLinecurrentlowpower){ .tlm = 0.3F, .powertrain = 3.4F, .lights = 0.2F, .driver = 0.9F, .shutdown = 0.6F };
     SIMULATOR_SEND(linecurrentlowpower, LINECURRENTLOWPOWER);
-    message.linecurrenthighpower = (struct CanPrimaryLinecurrenthighpower){ .coolingright = 5.0F, .coolingleft = 5.1F };
+    message.linecurrenthighpower = (struct CanPrimaryLinecurrenthighpower){ .cooling_right = 5.0F, .cooling_left = 5.1F };
     SIMULATOR_SEND(linecurrenthighpower, LINECURRENTHIGHPOWER);
-    message.linecurrenthighpoweras = (struct CanPrimaryLinecurrenthighpoweras){ .vision = 1.2F, .pcas = 2.2F, .steering = 0.4F, .ebs = 0.2F };
+    message.linecurrenthighpoweras = (struct CanPrimaryLinecurrenthighpoweras){ .vision = 1.2F, .pc_as = 2.2F, .steering = 0.4F, .ebs = 0.2F };
     SIMULATOR_SEND(linecurrenthighpoweras, LINECURRENTHIGHPOWERAS);
 
     memset(&message, 0, sizeof(message));
@@ -565,15 +592,15 @@ EAGLETRT_STATIC void simulator_inject_debug(uint32_t step) {
     /* Board versions: PIPO on an older libcan shows the mismatch. */
     message.eculibcanversion = (struct CanPrimaryEculibcanversion){ .major = (uint16_t)can_version_major, .minor = (uint16_t)can_version_minor, .patch = (uint16_t)can_version_patch };
     SIMULATOR_SEND(eculibcanversion, ECULIBCANVERSION);
-    message.ecuversioninfo = (struct CanPrimaryEcuversioninfo){ .commithash = 0xa1b2c3dU };
+    message.ecuversioninfo = (struct CanPrimaryEcuversioninfo){ .commit_hash = 0xa1b2c3dU };
     SIMULATOR_SEND(ecuversioninfo, ECUVERSIONINFO);
     message.pipolibcanversion = (struct CanPrimaryPipolibcanversion){ .major = 17U };
     SIMULATOR_SEND(pipolibcanversion, PIPOLIBCANVERSION);
-    message.pipoversioninfo = (struct CanPrimaryPipoversioninfo){ .commithash = 0x3d2e9aaU };
+    message.pipoversioninfo = (struct CanPrimaryPipoversioninfo){ .commit_hash = 0x3d2e9aaU };
     SIMULATOR_SEND(pipoversioninfo, PIPOVERSIONINFO);
     message.pedalslibcanversion = (struct CanPrimaryPedalslibcanversion){ .major = (uint16_t)can_version_major, .minor = (uint16_t)can_version_minor, .patch = (uint16_t)can_version_patch };
     SIMULATOR_SEND(pedalslibcanversion, PEDALSLIBCANVERSION);
-    message.telemetryversioninfo = (struct CanPrimaryTelemetryversioninfo){ .commithash = 0x5e11af7U };
+    message.telemetryversioninfo = (struct CanPrimaryTelemetryversioninfo){ .commit_hash = 0x5e11af7U };
     SIMULATOR_SEND(telemetryversioninfo, TELEMETRYVERSIONINFO);
 }
 
@@ -622,7 +649,11 @@ EAGLETRT_STATIC void simulator_handle_keyboard(void) {
     }
 
     if (tigrKeyDown(window, '1') != 0) {
-        simulator_ecu_status = (uint8_t)((simulator_ecu_status + 1U) % (sizeof(simulator_ecu_status_names) / sizeof(simulator_ecu_status_names[0])));
+        simulator_ecu_status = (uint8_t)((simulator_ecu_status + 1U) % SIMULATOR_KRAKEN_STATUS_COUNT);
+        simulator_inject_ecu_status();
+    }
+    if (tigrKeyDown(window, '5') != 0) {
+        simulator_mission = (uint8_t)((simulator_mission + 1U) % SIMULATOR_MISSION_COUNT);
         simulator_inject_ecu_status();
     }
     if (tigrKeyDown(window, '2') != 0) {
@@ -658,7 +689,7 @@ EAGLETRT_STATIC void simulator_draw_status(void) {
     const TPixel text = tigrRGB(200, 200, 200);
     tigrFill(window, 0, SIMULATOR_DASHBOARD_HEIGHT, SIMULATOR_WIDTH, SIMULATOR_STATUS_HEIGHT, background);
     tigrPrint(window, tfont, 6, SIMULATOR_DASHBOARD_HEIGHT + 6, text, "knobs q/w a/s z/x | buttons e d r f | PTT c v | b n | TSon t | 1 ECU | 2 telemetry | p feed | 3 flash | 4 board");
-    tigrPrint(window, tfont, 6, SIMULATOR_DASHBOARD_HEIGHT + 24, text, "FSM %s   ECU vehicleStatus %s   telemetry feed %s   flashing 0x%03X %s", wheel_fsm_api_get_state_name(scheduler_api_get_fsm_state()), simulator_ecu_status_names[simulator_ecu_status], simulator_feed_enabled ? "ON" : "off", (unsigned)simulator_flash_id, simulator_flash_enabled ? "ON" : "off");
+    tigrPrint(window, tfont, 6, SIMULATOR_DASHBOARD_HEIGHT + 24, text, "FSM %s   ECU %s mission %u   telemetry feed %s   flashing 0x%03X %s", wheel_fsm_api_get_state_name(scheduler_api_get_fsm_state()), ui_data_api_ecu_state_name(simulator_ecu_status, NULL), (unsigned)simulator_mission, simulator_feed_enabled ? "ON" : "off", (unsigned)simulator_flash_id, simulator_flash_enabled ? "ON" : "off");
 }
 
 /*!
@@ -798,7 +829,7 @@ int main(int argc, char **argv) {
                 simulator_feed_step = replay_step; /* resent below until the next step */
                 simulator_inject_telemetry(replay_step);
             } else {
-                simulator_ecu_status = (uint8_t)(replay_step % (sizeof(simulator_ecu_status_names) / sizeof(simulator_ecu_status_names[0])));
+                simulator_ecu_status = (uint8_t)(replay_step % SIMULATOR_KRAKEN_STATUS_COUNT);
                 simulator_inject_ecu_status();
                 replay_step++;
             }

@@ -12,20 +12,22 @@
  *     can_communications_router_api_receive_primary, add it to the FDCAN
  *     filters, and delete its line here. Search for TODO(libcan).
  *
- *     Expected (next libcan update):
- *     - Inverters: status (run / derate / fault), control enable as read by
- *       the inverters, DC link voltage, motor speed (rpm), delivered torque.
- *     - Tyre pressure, disc temperature (per wheel).
+ *     Still missing in libcan 20.1.0 (2026-12-01):
+ *     - Calibration: commands (zero / min / max per sensor) from the wheel to
+ *       the boards owning the sensors (pedals, steering, DAS front / rear),
+ *       their acks and live readings. Nothing exists yet (#14).
+ *     - Tyre temperature (TyreTemperatureFront/Rear were removed) and tyre
+ *       pressure; disc temperature (per wheel).
  *     - Cooling tanks: temperature and level, left and right.
- *     - Brake bias, measured and commanded (pedals board).
- *     - Pedal sensor voltages: APPS 1-3, brake sensor.
  *     - GPS: latitude, longitude, speed.
- *     - AS computer status and version; selected mission (#11); EBS armed state.
- *     - PIPO: fuse status per line, charger input voltage.
- *     - Shutdown nodes not read yet: front right / front left / rear left /
- *       rear right A-arm, inverter interlocks.
- *     - Suspension travel per corner (SuspensionFront/Rear carry heave and roll today).
- *     - LV state reason.
+ *     - AS computer: status and version (the SW tab's PC AS row stays OFFLINE).
+ *     - EBS armed state.
+ *     - LVAC charge current (CORVI feeds the LVAC charger input).
+ *     - Shutdown nodes not read: the four A-arms, the inverter interlocks.
+ *     - Suspension travel per corner (SuspensionFront/Rear were removed).
+ *     - LV state reason (LvacErrors has 16 unnamed bits: meaning unknown).
+ *     - A mission page to request a mission (#11): SteeringWheelFsm.mission
+ *       echoes the ECU's mission until then.
  */
 
 #ifndef CAN_PLACEHOLDERS_H
