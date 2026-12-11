@@ -14,8 +14,8 @@
 #include "eagletrt.h"
 
 enum DebugPedalsSlot : uint8_t {
-    DEBUG_PEDALS_APPS_V = 0U, /*!< 0..2 */
-    DEBUG_PEDALS_APPS = 4U,   /*!< 4..6 */
+    DEBUG_PEDALS_APPS_V = 0U, /*!< 0..1 */
+    DEBUG_PEDALS_APPS = 4U,   /*!< 4..5 */
     DEBUG_PEDALS_BRAKE_PEDAL = 7U,
     DEBUG_PEDALS_PLAUSIBILITY = 8U,
     DEBUG_PEDALS_BOTS = 9U,
@@ -26,11 +26,11 @@ enum DebugPedalsSlot : uint8_t {
 
 // clang-format off
 EAGLETRT_STATIC const struct DebugElement debug_pedals_elements[] = {
-    DEBUG_CELL(  1U, 57U, 265U, DEBUG_GRID_H, "APPS 1", DEBUG_PEDALS_APPS_V, 32U),
-    DEBUG_CELL(268U, 57U, 264U, DEBUG_GRID_H, "APPS 2", DEBUG_PEDALS_APPS_V + 1U, 32U),
-    DEBUG_CELL(534U, 57U, 265U, DEBUG_GRID_H, "APPS 3", DEBUG_PEDALS_APPS_V + 2U, 32U),
-    DEBUG_GRID_CELL(0, 1, "APPS 1", DEBUG_PEDALS_APPS),            DEBUG_GRID_CELL(1, 1, "APPS 2", DEBUG_PEDALS_APPS + 1U),
-    DEBUG_GRID_CELL(2, 1, "APPS 3", DEBUG_PEDALS_APPS + 2U),       DEBUG_GRID_CELL(3, 1, "BRAKE PEDAL", DEBUG_PEDALS_BRAKE_PEDAL),
+    DEBUG_CELL(  1U,  57U, 398U, DEBUG_GRID_H, "APPS 1", DEBUG_PEDALS_APPS_V, 32U),
+    DEBUG_CELL(401U,  57U, 398U, DEBUG_GRID_H, "APPS 2", DEBUG_PEDALS_APPS_V + 1U, 32U),
+    DEBUG_CELL(  1U, 163U, 265U, DEBUG_GRID_H, "APPS 1", DEBUG_PEDALS_APPS, 32U),
+    DEBUG_CELL(268U, 163U, 264U, DEBUG_GRID_H, "APPS 2", DEBUG_PEDALS_APPS + 1U, 32U),
+    DEBUG_CELL(534U, 163U, 265U, DEBUG_GRID_H, "BRAKE PEDAL", DEBUG_PEDALS_BRAKE_PEDAL, 32U),
     DEBUG_GRID_CELL(0, 2, "APPS PLAUSIBILITY", DEBUG_PEDALS_PLAUSIBILITY), DEBUG_GRID_CELL(1, 2, "BOTS", DEBUG_PEDALS_BOTS),
     DEBUG_GRID_CELL(2, 2, "BB MEASURED", DEBUG_PEDALS_BIAS),       DEBUG_GRID_CELL(3, 2, "BB COMMANDED", DEBUG_PEDALS_BIAS_SET),
     DEBUG_GRID_CELL_SUB(0, 3, "PRESSURE FL", DEBUG_PEDALS_PRESSURE),      DEBUG_GRID_CELL_SUB(1, 3, "PRESSURE FR", DEBUG_PEDALS_PRESSURE + 2U),
@@ -41,7 +41,7 @@ EAGLETRT_STATIC const struct DebugElement debug_pedals_elements[] = {
 EAGLETRT_STATIC void prv_debug_pedals_sync(struct DebugHandler *handler, const struct UIData *ui) {
     const bool voltage_stale = debug_api_stale(ui, UI_DATA_SOURCE_PEDALS_VOLTAGE);
     const bool throttle_stale = debug_api_stale(ui, UI_DATA_SOURCE_THROTTLE);
-    for (uint8_t i = 0U; i < 3U; i++) {
+    for (uint8_t i = 0U; i < UI_DATA_APPS_COUNT; i++) {
         debug_api_number(handler, (uint8_t)(DEBUG_PEDALS_APPS_V + i), voltage_stale, ui->pedals.apps_v[i], 2U, " V");
         debug_api_number(handler, (uint8_t)(DEBUG_PEDALS_APPS + i), throttle_stale, ui->pedals.apps_percent[i], 0U, "%");
     }

@@ -52,7 +52,7 @@ extern FDCAN_HandleTypeDef hfdcan2;
  *     or the wheel can't be reflashed over CAN.
  */
 #ifndef FDCAN_PRIMARY_PERIPHERAL
-#define FDCAN_PRIMARY_PERIPHERAL 1
+#define FDCAN_PRIMARY_PERIPHERAL 2
 #endif
 
 /*!

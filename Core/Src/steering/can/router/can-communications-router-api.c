@@ -48,9 +48,9 @@ static_assert(sizeof(prv_router_api_primary_filters) / sizeof(prv_router_api_pri
               "update CAN_COMMUNICATIONS_ROUTER_PRIMARY_FILTER_COUNT (at most FDCAN1 StdFiltersNbr in the .ioc)");
 
 /*!
- * \brief Scale from the 0..1 state-of-charge libcan reports to a percentage.
+ * \brief Scale from the 0..1 libcan reports to a percentage.
  */
-#define CAN_COMMUNICATIONS_ROUTER_SOC_PERCENT (100.0F)
+#define CAN_COMMUNICATIONS_ROUTER_PERCENT (100.0F)
 
 /*!
  * \brief EcuFsm silence after which the ECU state is unknown again: three missed frames (A4).
@@ -476,7 +476,7 @@ enum CanCommunicationReturnCode can_communications_router_api_receive_primary(co
 
         case CAN_PRIMARY_MESSAGE_FRAME_ID_TSACMAINBOARDESTIMATEDSOC:
             // libcan hands back a 0..1 fraction, the dashboard shows a percentage.
-            ui_data->soc = (uint8_t)EAGLETRT_API_CLAMP(decoded.tsacmainboardestimatedsoc.soc * CAN_COMMUNICATIONS_ROUTER_SOC_PERCENT, 0.0F, CAN_COMMUNICATIONS_ROUTER_SOC_PERCENT);
+            ui_data->soc = (uint8_t)EAGLETRT_API_CLAMP(decoded.tsacmainboardestimatedsoc.soc * CAN_COMMUNICATIONS_ROUTER_PERCENT, 0.0F, CAN_COMMUNICATIONS_ROUTER_PERCENT);
             break;
 
         case CAN_PRIMARY_MESSAGE_FRAME_ID_TSACMAINBOARDTEMPERATUREINFO:
@@ -507,7 +507,7 @@ enum CanCommunicationReturnCode can_communications_router_api_receive_primary(co
             break;
 
         case CAN_PRIMARY_MESSAGE_FRAME_ID_LVACESTIMATEDSOC:
-            ui_data->lv_soc = (uint8_t)EAGLETRT_API_CLAMP(decoded.lvacestimatedsoc.soc * CAN_COMMUNICATIONS_ROUTER_SOC_PERCENT, 0.0F, CAN_COMMUNICATIONS_ROUTER_SOC_PERCENT);
+            ui_data->lv_soc = (uint8_t)EAGLETRT_API_CLAMP(decoded.lvacestimatedsoc.soc * CAN_COMMUNICATIONS_ROUTER_PERCENT, 0.0F, CAN_COMMUNICATIONS_ROUTER_PERCENT);
             break;
 
         case CAN_PRIMARY_MESSAGE_FRAME_ID_ESTIMATEDVEHICLEVELOCITY:
@@ -516,10 +516,9 @@ enum CanCommunicationReturnCode can_communications_router_api_receive_primary(co
             break;
 
         case CAN_PRIMARY_MESSAGE_FRAME_ID_PEDALSTHROTTLE:
-            ui_data->throttle_percent = (uint8_t)EAGLETRT_API_CLAMP(decoded.pedalsthrottle.travel * CAN_COMMUNICATIONS_ROUTER_SOC_PERCENT, 0.0F, CAN_COMMUNICATIONS_ROUTER_SOC_PERCENT);
-            ui_data->pedals.apps_percent[0] = decoded.pedalsthrottle.apps1 * CAN_COMMUNICATIONS_ROUTER_SOC_PERCENT;
-            ui_data->pedals.apps_percent[1] = decoded.pedalsthrottle.apps2 * CAN_COMMUNICATIONS_ROUTER_SOC_PERCENT;
-            ui_data->pedals.apps_percent[2] = decoded.pedalsthrottle.apps3 * CAN_COMMUNICATIONS_ROUTER_SOC_PERCENT;
+            ui_data->throttle_percent = (uint8_t)EAGLETRT_API_CLAMP(decoded.pedalsthrottle.travel * CAN_COMMUNICATIONS_ROUTER_PERCENT, 0.0F, CAN_COMMUNICATIONS_ROUTER_PERCENT);
+            ui_data->pedals.apps_percent[0] = decoded.pedalsthrottle.apps1 * CAN_COMMUNICATIONS_ROUTER_PERCENT;
+            ui_data->pedals.apps_percent[1] = decoded.pedalsthrottle.apps2 * CAN_COMMUNICATIONS_ROUTER_PERCENT;
             ui_data->pedals.plausibility = (uint8_t)decoded.pedalsthrottle.plausibility;
             break;
 
@@ -528,7 +527,7 @@ enum CanCommunicationReturnCode can_communications_router_api_receive_primary(co
             const int16_t bar = prv_router_api_hottest(decoded.pedalsbrake.pressure_fl, decoded.pedalsbrake.pressure_fr, decoded.pedalsbrake.pressure_rl, decoded.pedalsbrake.pressure_rr);
             ui_data->brake_percent = (uint8_t)EAGLETRT_API_CLAMP(bar, 0, 100);
             ui_data->pedals.pressure_bar = CAN_COMMUNICATIONS_ROUTER_CORNERS(decoded.pedalsbrake, pressure_);
-            ui_data->pedals.brake_travel = decoded.pedalsbrake.travel * CAN_COMMUNICATIONS_ROUTER_SOC_PERCENT;
+            ui_data->pedals.brake_travel = decoded.pedalsbrake.travel * CAN_COMMUNICATIONS_ROUTER_PERCENT;
             ui_data->pedals.bots_v = decoded.pedalsbrake.bots_voltage;
             ui_data->shutdown_v[SHUTDOWN_NODE_BOTS] = decoded.pedalsbrake.bots_voltage;
             break;
@@ -617,14 +616,13 @@ enum CanCommunicationReturnCode can_communications_router_api_receive_primary(co
             break;
 
         case CAN_PRIMARY_MESSAGE_FRAME_ID_BRAKEBIAS:
-            ui_data->pedals.bias = decoded.brakebias.measured * CAN_COMMUNICATIONS_ROUTER_SOC_PERCENT;
-            ui_data->pedals.bias_set = decoded.brakebias.target * CAN_COMMUNICATIONS_ROUTER_SOC_PERCENT;
+            ui_data->pedals.bias = decoded.brakebias.measured * CAN_COMMUNICATIONS_ROUTER_PERCENT;
+            ui_data->pedals.bias_set = decoded.brakebias.target * CAN_COMMUNICATIONS_ROUTER_PERCENT;
             break;
 
         case CAN_PRIMARY_MESSAGE_FRAME_ID_PEDALSTHROTTLEVOLTAGES:
             ui_data->pedals.apps_v[0] = decoded.pedalsthrottlevoltages.apps1;
             ui_data->pedals.apps_v[1] = decoded.pedalsthrottlevoltages.apps2;
-            ui_data->pedals.apps_v[2] = decoded.pedalsthrottlevoltages.apps3;
             ui_data->pedals.pressure_v = CAN_COMMUNICATIONS_ROUTER_CORNERS(decoded.pedalsthrottlevoltages, pressure_);
             break;
 
@@ -644,10 +642,10 @@ enum CanCommunicationReturnCode can_communications_router_api_receive_primary(co
 
         case CAN_PRIMARY_MESSAGE_FRAME_ID_COOLINGOUT:
             // 0..1 duty cycles, shown as percentages.
-            ui_data->cooling.pump_percent[0] = decoded.coolingout.pump_left * CAN_COMMUNICATIONS_ROUTER_SOC_PERCENT;
-            ui_data->cooling.pump_percent[1] = decoded.coolingout.pump_right * CAN_COMMUNICATIONS_ROUTER_SOC_PERCENT;
-            ui_data->cooling.fan_percent[0] = decoded.coolingout.fan_left * CAN_COMMUNICATIONS_ROUTER_SOC_PERCENT;
-            ui_data->cooling.fan_percent[1] = decoded.coolingout.fan_right * CAN_COMMUNICATIONS_ROUTER_SOC_PERCENT;
+            ui_data->cooling.pump_percent[0] = decoded.coolingout.pump_left * CAN_COMMUNICATIONS_ROUTER_PERCENT;
+            ui_data->cooling.pump_percent[1] = decoded.coolingout.pump_right * CAN_COMMUNICATIONS_ROUTER_PERCENT;
+            ui_data->cooling.fan_percent[0] = decoded.coolingout.fan_left * CAN_COMMUNICATIONS_ROUTER_PERCENT;
+            ui_data->cooling.fan_percent[1] = decoded.coolingout.fan_right * CAN_COMMUNICATIONS_ROUTER_PERCENT;
             break;
 
         case CAN_PRIMARY_MESSAGE_FRAME_ID_DASSHUTDOWN:

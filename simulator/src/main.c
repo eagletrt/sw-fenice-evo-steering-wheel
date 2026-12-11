@@ -524,7 +524,7 @@ EAGLETRT_STATIC void simulator_inject_debug(uint32_t step) {
     message.brakebias = (struct CanPrimaryBrakebias){ .measured = 0.55F + (0.1F * sweep), .target = 0.58F };
     SIMULATOR_SEND(brakebias, BRAKEBIAS);
     memset(&message, 0, sizeof(message));
-    message.pedalsthrottlevoltages = (struct CanPrimaryPedalsthrottlevoltages){ .apps1 = 0.5F + (4.0F * sweep), .apps2 = 0.6F + (3.8F * sweep), .apps3 = 0.7F + (3.6F * sweep), .pressure_fl = 0.5F + (4.0F * sweep), .pressure_fr = 0.5F + (4.0F * sweep), .pressure_rl = 0.5F + (2.4F * sweep), .pressure_rr = 0.5F + (2.4F * sweep) };
+    message.pedalsthrottlevoltages = (struct CanPrimaryPedalsthrottlevoltages){ .apps1 = 0.5F + (4.0F * sweep), .apps2 = 0.6F + (3.8F * sweep), .pressure_fl = 0.5F + (4.0F * sweep), .pressure_fr = 0.5F + (4.0F * sweep), .pressure_rl = 0.5F + (2.4F * sweep), .pressure_rr = 0.5F + (2.4F * sweep) };
     SIMULATOR_SEND(pedalsthrottlevoltages, PEDALSTHROTTLEVOLTAGES);
     memset(&message, 0, sizeof(message));
     message.coolingmotortemperature = (struct CanPrimaryCoolingmotortemperature){ .front_left = 44.0F, .front_right = 45.0F, .rear_left = 47.0F, .rear_right = 46.0F };

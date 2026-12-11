@@ -123,6 +123,7 @@ static_assert(UI_DATA_SOURCE_COUNT <= 64U, "UIData.stale has one bit per source"
 
 #define UI_DATA_WINDOW_SECONDS (10U)  /*!< Length of the "max in the last 10 s" windows */
 #define UI_DATA_HV_COOLING_COUNT (7U) /*!< HV pack cooling sensors: inlet + 6 outlets */
+#define UI_DATA_APPS_COUNT (2U)       /*!< Throttle sensors 1 and 2 */
 
 /*!
  * \brief One value per wheel.
@@ -297,15 +298,15 @@ struct UIDataCooling {
  * \brief Pedals, brakes and EBS.
  */
 struct UIDataPedals {
-    float apps_percent[3];
-    float apps_v[3];       /*!< Sensor voltages */
-    float brake_travel;    /*!< Brake pedal, 0..100 */
-    float bots_v;          /*!< Brake over-travel switch, shutdown voltage */
-    float bias;            /*!< Measured brake bias, % front, from the pedals board */
-    float bias_set;        /*!< Target brake bias, % front, from the pedals board */
-    float ebs_tank_bar[2]; /*!< EBS tanks 1, 2 */
-    float ebs_line_bar[2]; /*!< EBS lines 1, 2 */
-    float ebs_load_n[2];   /*!< EBS strain gauges 1, 2 */
+    float apps_percent[UI_DATA_APPS_COUNT];
+    float apps_v[UI_DATA_APPS_COUNT]; /*!< Sensor voltages */
+    float brake_travel;               /*!< Brake pedal, 0..100 */
+    float bots_v;                     /*!< Brake over-travel switch, shutdown voltage */
+    float bias;                       /*!< Measured brake bias, % front, from the pedals board */
+    float bias_set;                   /*!< Target brake bias, % front, from the pedals board */
+    float ebs_tank_bar[2];            /*!< EBS tanks 1, 2 */
+    float ebs_line_bar[2];            /*!< EBS lines 1, 2 */
+    float ebs_load_n[2];              /*!< EBS strain gauges 1, 2 */
     struct UIDataCorners pressure_bar;
     struct UIDataCorners pressure_v; /*!< Brake pressure sensor voltages */
     uint8_t plausibility;            /*!< Raw ThrottlePlausibility */
