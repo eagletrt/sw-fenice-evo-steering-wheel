@@ -1,4 +1,5 @@
 import hashlib
+import importlib.util
 import json
 import logging
 import os
@@ -46,6 +47,20 @@ def hash_file(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+# What libraster's generator.py imports (module -> pip package). PlatformIO's
+# own Python, which runs this script and the generator, ships none of them.
+GENERATOR_PACKAGES = {"PIL": "pillow", "numpy": "numpy", "scipy": "scipy", "jinja2": "jinja2"}
+
+
+def install_generator_packages() -> bool:
+    """Install the generator's packages into PlatformIO's Python if any is missing."""
+    missing = [pkg for module, pkg in GENERATOR_PACKAGES.items() if importlib.util.find_spec(module) is None]
+    if not missing:
+        return True
+    logger.info("installing %s into PlatformIO's Python", " ".join(missing))
+    return env.Execute(f'"$PYTHONEXE" -m pip install {" ".join(missing)}') == 0
+
+
 def main() -> int:
     if not JSON_PATH.exists():
         logger.warning("fonts.json not found at %s", JSON_PATH)
@@ -65,6 +80,10 @@ def main() -> int:
     if cache_valid and output_files_present:
         logger.info("fonts.json unchanged, skipping")
         return 0
+
+    if not install_generator_packages():
+        logger.error("could not install the font generator's Python packages")
+        return 1
 
     logger.info("regenerating fonts into %s", OUTPUT_DIR)
     cmd = f"{sys.executable} {generator} --json {JSON_PATH} --output {OUTPUT_DIR}"
