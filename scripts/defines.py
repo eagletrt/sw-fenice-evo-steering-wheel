@@ -1,4 +1,5 @@
 import subprocess
+import time
 Import("env")
 
 repo_dir = env["PROJECT_DIR"]
@@ -32,6 +33,7 @@ status = git("status", "--porcelain", "--untracked-files=no")
 dirty = 1 if status else 0
 
 env.Append(BUILD_FLAGS=[
-    f"-DGIT_COMMIT={commit_num}",
-    f"-DGIT_DIRTY={dirty}",
+    f"-DDEFINES_GIT_COMMIT={commit_num}",
+    f"-DDEFINES_GIT_DIRTY={dirty}",
+    f"-DDEFINES_BUILD_TIME={int(time.time())}",
 ])

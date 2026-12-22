@@ -13,9 +13,6 @@
 #include "can-version.h"
 #include "can/bus/can-communications-api.h"
 #include "eagletrt-api.h"
-#include <time.h>
-
-EAGLETRT_STATIC struct IdentityHandler identity_handler;
 
 /*!
  * \brief Serialize one primary message and queue it for transmission.
@@ -32,15 +29,6 @@ EAGLETRT_STATIC void prv_identity_api_queue(enum CanPrimaryMessageFrameId frame_
     frame.id = (uint32_t)frame_id;
     frame.length = length;
     EAGLETRT_API_UNUSED(can_communications_api_add_to_tx_buffer(CAN_COMMUNICATION_NETWORK_PRIMARY, &frame));
-}
-
-enum IdentityReturnCode identity_api_init(void) {
-    struct tm timeinfo = { 0 };
-    strptime(__DATE__ " " __TIME__, "%b %d %Y %H:%M:%S", &timeinfo);
-    identity_handler = (struct IdentityHandler){
-        .build_time = (uint32_t)mktime(&timeinfo),
-    };
-    return IDENTITY_RC_OK;
 }
 
 enum IdentityReturnCode identity_api_send_state(enum CanPrimarySteeringWheelStatus status, enum CanPrimaryAsMissionsSet mission) {
@@ -69,9 +57,9 @@ enum IdentityReturnCode identity_api_send_version(void) {
         can_primary_byte_size_steeringwheelversion);
 
     message.steeringwheelversioninfo = (struct CanPrimarySteeringwheelversioninfo){
-        .build_time = identity_handler.build_time,
+        .build_time = IDENTITY_VERSION_INFO_BUILD_TIME,
         .commit_hash = IDENTITY_VERSION_INFO_COMMIT_HASH,
-        .dirty = IDENTITY_VERSION_DIRTY != 0,
+        .dirty = IDENTITY_VERSION_INFO_DIRTY != 0,
     };
     prv_identity_api_queue(
         CAN_PRIMARY_MESSAGE_FRAME_ID_STEERINGWHEELVERSIONINFO,

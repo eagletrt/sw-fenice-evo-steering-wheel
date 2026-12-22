@@ -21,9 +21,23 @@
 #define IDENTITY_VERSION_MINOR (1U)
 #define IDENTITY_VERSION_PATCH (0U)
 
-#define IDENTITY_VERSION_DIRTY (GIT_DIRTY)
+#ifndef DEFINES_GIT_DIRTY
+#error "DEFINES_GIT_DIRTY must be defined in the build system."
+#endif
 
-#define IDENTITY_VERSION_INFO_COMMIT_HASH (GIT_COMMIT)
+#ifndef DEFINES_GIT_COMMIT
+#error "DEFINES_GIT_COMMIT must be defined in the build system."
+#endif
+
+#ifndef DEFINES_BUILD_TIME
+#error "DEFINES_BUILD_TIME must be defined in the build system."
+#endif
+
+#define IDENTITY_VERSION_INFO_DIRTY (DEFINES_GIT_DIRTY)
+
+#define IDENTITY_VERSION_INFO_COMMIT_HASH (DEFINES_GIT_COMMIT)
+
+#define IDENTITY_VERSION_INFO_BUILD_TIME (DEFINES_BUILD_TIME)
 
 /*!
  * \brief Return codes for identity operations.
@@ -31,13 +45,6 @@
 enum IdentityReturnCode {
     IDENTITY_RC_OK,    /*!< Operation completed successfully. */
     IDENTITY_RC_ERROR, /*!< An error occurred during the operation. */
-};
-
-/*!
- * \brief File-static state of the identity module.
- */
-struct IdentityHandler {
-    uint32_t build_time; /*!< Firmware build time, as a UNIX timestamp. */
 };
 
 #endif // IDENTITY_H

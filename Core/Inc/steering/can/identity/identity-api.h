@@ -20,14 +20,6 @@
 #include <stdint.h>
 
 /*!
- * \brief Initialize the identity API.
- *
- * \retval IDENTITY_RC_OK if the identity API was initialized successfully.
- * \retval IDENTITY_RC_ERROR if there was an error initializing the identity API.
- */
-enum IdentityReturnCode identity_api_init(void);
-
-/*!
  * \brief Send state identity informations.
  *
  * \param status The current steering wheel FSM status.
